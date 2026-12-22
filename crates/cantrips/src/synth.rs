@@ -24,14 +24,13 @@ fn edge(p: f32, d: f32) -> f32 {
     }
 }
 impl Wave {
+    #[inline(always)]
     fn sample(self, p: f32, d: f32) -> f32 {
         match self {
             Self::Sine => libm::sinf(p * std::f32::consts::TAU),
             Self::Triangle => 1. - 4. * (p - 0.5).abs(),
             Self::Saw => 2. * p - 1. - edge(p, d),
-            Self::Square => {
-                (if p < 0.5 { 1. } else { -1. }) + edge(p, d) - edge((p + 0.5).fract(), d)
-            }
+            Self::Square => (if p < 0.5 { 1. } else { -1. }) + edge(p, d) - edge(wrap(p + 0.5), d),
         }
     }
 }
@@ -66,6 +65,86 @@ struct Voice {
     release: Option<(u64, f32)>,
     velocity: f32,
     filter: Biquad,
+}
+
+// A chord often has one envelope, LFO and filter sweep for all its keys.
+// Reuse only identical control timelines within this render call. Oscillators,
+// delay histories and the summation order remain independent per voice.
+const WINDOW: usize = 128;
+const FILTER_STEP: usize = 32;
+
+#[derive(Clone, Copy)]
+struct Sweep {
+    hz: f32,
+    design: Option<(f32, Biquad)>,
+}
+
+impl Sweep {
+    // Velocity only affects cutoff and output gain. A humanized chord can
+    // still share the envelope and vibrato of notes played at the same frame.
+    fn apply(&mut self, voice: &mut Voice, rate: f32, mut filter: BiquadConfig) {
+        let velocity = voice.velocity;
+        if let Some((cached, design)) = &self.design
+            && *cached == velocity
+        {
+            voice.filter.copy_coefficients(design);
+        } else {
+            filter.freq_hz += f64::from(self.hz * velocity);
+            voice.filter.set_config(rate.into(), filter);
+            self.design = Some((velocity, voice.filter));
+        }
+    }
+}
+
+struct Controls {
+    levels: [f32; WINDOW],
+    vibrato: [f32; WINDOW],
+    filters: [Option<Sweep>; WINDOW / FILTER_STEP],
+}
+
+impl Controls {
+    fn fill(&mut self, voice: &Voice, p: Patch, rate: f32, len: usize) -> usize {
+        let [a, d, s, r] = p.adsr;
+        for i in 0..len {
+            let age = voice.age + i as u64;
+            let t = age as f32 / rate;
+            let env = if t < a {
+                t / a
+            } else {
+                (1. - (t - a) / d).max(0.)
+            };
+            self.levels[i] = if let Some((at, level)) = voice.release {
+                let x = (age - at) as f32 / (rate * r);
+                if x >= 1. {
+                    return i;
+                }
+                level * (1. - x).powi(2)
+            } else if t < a {
+                env
+            } else {
+                s + (1. - s) * env
+            };
+            if age.is_multiple_of(FILTER_STEP as u64) {
+                self.filters[i / FILTER_STEP] =
+                    (t < a + d + FILTER_STEP as f32 / rate).then_some(Sweep {
+                        hz: p.sweep * env,
+                        design: None,
+                    });
+            }
+            if p.vibrato[1] != 0. {
+                self.vibrato[i] = libm::exp2f(
+                    libm::sinf(std::f32::consts::TAU * t * p.vibrato[0]) * p.vibrato[1] / 1200.,
+                );
+            }
+        }
+        len
+    }
+}
+
+// Both phase increments and the square-wave offset are at most half a cycle.
+#[inline]
+fn wrap(p: f32) -> f32 {
+    if p >= 1. { p - 1. } else { p }
 }
 
 /// Sixteen independent voices. Oldest voice is stolen when full.
@@ -138,55 +217,61 @@ impl Synth {
     /// Replace the mono output. Hosts split buffers at MIDI event boundaries.
     pub fn render(&mut self, out: &mut [f32]) {
         out.fill(0.);
+        if self.voices.is_empty() {
+            return;
+        }
         let p = self.patch;
-        let [a, d, s, r] = p.adsr;
-        let rate = self.rate;
-        self.voices.retain_mut(|v| {
-            for sample in out.iter_mut() {
-                let t = v.age as f32 / rate;
-                let env = if t < a {
-                    t / a
-                } else {
-                    (1. - (t - a) / d).max(0.)
-                };
-                v.level = if let Some((at, level)) = v.release {
-                    let x = (v.age - at) as f32 / (rate * r);
-                    if x >= 1. {
-                        return false;
-                    }
-                    level * (1. - x).powi(2)
-                } else if t < a {
-                    env
-                } else {
-                    s + (1. - s) * env
-                };
-                if v.age % 32 == 0 && t < a + d + 32. / rate {
-                    let mut cfg = p.filter;
-                    cfg.freq_hz += f64::from(p.sweep * env * v.velocity);
-                    v.filter.set_config(rate.into(), cfg);
+        let mut controls = Controls {
+            levels: [0.; WINDOW],
+            vibrato: [1.; WINDOW],
+            filters: [None; WINDOW / FILTER_STEP],
+        };
+        for block in out.chunks_mut(WINDOW) {
+            let mut previous = None;
+            let mut len = 0;
+            self.voices.retain_mut(|v| {
+                let key = (v.age, v.release);
+                if previous != Some(key) {
+                    len = controls.fill(v, p, self.rate, block.len());
+                    previous = Some(key);
                 }
-                let step = if p.vibrato[1] == 0. {
-                    v.step
-                } else {
-                    v.step
-                        * libm::exp2f(
-                            libm::sinf(std::f32::consts::TAU * t * p.vibrato[0]) * p.vibrato[1]
-                                / 1200.,
-                        )
-                };
-                let mut x = 0.;
-                for (i, inc) in [step, step * self.ratio].into_iter().enumerate() {
-                    if inc >= 0.5 {
-                        continue;
+                let [mut first_phase, mut second_phase] = v.phase;
+                let mut from = 0;
+                while from < len {
+                    let phase = v.age as usize % FILTER_STEP;
+                    if phase == 0
+                        && let Some(sweep) = &mut controls.filters[from / FILTER_STEP]
+                    {
+                        sweep.apply(v, self.rate, p.filter);
                     }
-                    x += p.waves[i].sample(v.phase[i], inc) * if i == 0 { 1. } else { p.mix };
-                    v.phase[i] = (v.phase[i] + inc).fract();
+                    let end = (from + FILTER_STEP - phase).min(len);
+                    let range = from..end;
+                    let levels = &controls.levels[range.clone()];
+                    let vibrato = &controls.vibrato[range.clone()];
+                    for ((sample, level), lfo) in block[range].iter_mut().zip(levels).zip(vibrato) {
+                        let step = v.step * lfo;
+                        let mut x = 0.;
+                        if step < 0.5 {
+                            x = p.waves[0].sample(first_phase, step);
+                            first_phase = wrap(first_phase + step);
+                        }
+                        let second = step * self.ratio;
+                        if second < 0.5 {
+                            x += p.waves[1].sample(second_phase, second) * p.mix;
+                            second_phase = wrap(second_phase + second);
+                        }
+                        *sample += v.filter.process_sample(x) * level * v.velocity * p.gain * 0.3;
+                    }
+                    v.age += (end - from) as u64;
+                    from = end;
                 }
-                *sample += v.filter.process_sample(x) * v.level * v.velocity * p.gain * 0.3;
-                v.age += 1;
-            }
-            true
-        });
+                v.phase = [first_phase, second_phase];
+                if len > 0 {
+                    v.level = controls.levels[len - 1];
+                }
+                len == block.len()
+            });
+        }
     }
 }
 #[cfg(test)]
@@ -208,6 +293,61 @@ mod tests {
             gain: 0.45,
         }
     }
+    #[test]
+    fn chord_matches_independent_voices_across_filter_and_release_boundaries() {
+        for rate in [44100, 48000, 96000] {
+            let mut p = patch();
+            p.waves = [Wave::Square, Wave::Saw];
+            p.vibrato = [4.5, 11.];
+            p.mix = 0.35;
+            p.sweep = 2500.;
+            let mut chord = Synth::new(rate, p).unwrap();
+            let mut separate: Vec<_> = (0..16).map(|_| Synth::new(rate, p).unwrap()).collect();
+            let attack = |chord: &mut Synth, separate: &mut [Synth], i: usize| {
+                let velocity = [0.75, 0.75, 0.4, 1.][i % 4];
+                for synth in [chord, &mut separate[i]] {
+                    synth.note_on(i as u32, 36 + 3 * i as u8, velocity);
+                }
+            };
+            for i in 0..12 {
+                attack(&mut chord, &mut separate, i);
+            }
+            for (index, n) in [31, 2, 127, 257, 1, 128, 1025, 4097]
+                .into_iter()
+                .enumerate()
+            {
+                if index == 1 {
+                    for i in 12..16 {
+                        attack(&mut chord, &mut separate, i);
+                    }
+                }
+                if index == 2 || index == 5 {
+                    for (i, voice) in separate.iter_mut().enumerate() {
+                        if i % 3 == 0 || index == 5 {
+                            chord.note_off(i as u32);
+                            voice.note_off(i as u32);
+                        }
+                    }
+                }
+                let mut actual = vec![0.; n];
+                let mut expected = vec![0.; n];
+                chord.render(&mut actual);
+                for synth in &mut separate {
+                    let mut solo = vec![0.; n];
+                    // Deliberately split the reference at different offsets.
+                    for part in solo.chunks_mut(17) {
+                        synth.render(part);
+                    }
+                    for (mix, value) in expected.iter_mut().zip(solo) {
+                        *mix += value;
+                    }
+                }
+                assert_eq!(actual, expected, "rate {rate}, block {index}");
+            }
+            assert!(chord.voices.is_empty());
+        }
+    }
+
     #[test]
     fn pitch_release_and_reset() {
         for rate in [44100, 48000] {

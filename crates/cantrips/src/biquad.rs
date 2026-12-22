@@ -147,6 +147,15 @@ impl Biquad {
         self.a2 = a2 * inv_a0;
     }
 
+    /// Reuse a filter design while keeping this channel's delay history.
+    pub(crate) fn copy_coefficients(&mut self, design: &Self) {
+        *self = Self {
+            z1: self.z1,
+            z2: self.z2,
+            ..*design
+        };
+    }
+
     /// Clears internal filter state to zero.
     pub fn reset(&mut self) {
         self.z1 = 0.0;
