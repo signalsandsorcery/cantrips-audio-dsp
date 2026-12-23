@@ -86,7 +86,7 @@ impl std::error::Error for MeterError {}
 
 // ---------------------------------------------------------------- shared parts
 
-fn check_setup(sample_rate: u32, channels: usize) -> Result<(), MeterError> {
+pub(crate) fn check_setup(sample_rate: u32, channels: usize) -> Result<(), MeterError> {
     if !(MIN_RATE..=MAX_RATE).contains(&sample_rate) {
         return Err(MeterError::SampleRate(sample_rate));
     }
@@ -97,7 +97,7 @@ fn check_setup(sample_rate: u32, channels: usize) -> Result<(), MeterError> {
 }
 
 /// Checks a block and returns its length in frames.
-fn check_block(block: &[&[f32]], expected: usize) -> Result<usize, MeterError> {
+pub(crate) fn check_block(block: &[&[f32]], expected: usize) -> Result<usize, MeterError> {
     if block.len() != expected {
         return Err(MeterError::ChannelCount {
             expected,
@@ -113,7 +113,7 @@ fn check_block(block: &[&[f32]], expected: usize) -> Result<usize, MeterError> {
 
 /// Replaces NaN, infinite and extremely small samples with 0.
 #[inline(always)]
-fn clean(x: f32) -> f32 {
+pub(crate) fn clean(x: f32) -> f32 {
     let size = x.abs();
     let finite = if size <= f32::MAX { x } else { 0.0 };
     if size >= QUIETEST { finite } else { 0.0 }

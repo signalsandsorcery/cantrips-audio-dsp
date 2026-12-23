@@ -3,11 +3,13 @@
 //! - [`gain::Gain`], [`gain::Pan`] and [`gain::Balance`]: volume and position controls that glide.
 //! - [`limiter::Limiter`]: a peak limiter with a guaranteed ceiling.
 //! - [`meter`]: level, true-peak and loudness meters.
+//! - [`analysis`]: where a recording sounds, and how strong it is over time.
 //! - [`eq::Equalizer`]: filter bands in a row, with settings that glide.
 //! - [`compressor::Compressor`]: a compressor with a soft knee and a side-chain.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod analysis;
 pub mod biquad;
 pub mod compressor;
 pub mod delay;

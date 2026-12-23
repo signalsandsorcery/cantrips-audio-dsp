@@ -174,6 +174,17 @@ The tests include most of the EBU's synthetic test signals. EBU's own recordings
 "EBU Mode" compliance. On eight generated sounds at 44.1 and 48 kHz, loudness, range and true peak were within 0.1 of ffmpeg's
 figures.
 
+## Analyse a recording
+
+`cantrips::analysis` reads a whole recording ahead of time, so that something playing it later knows what is coming.
+
+- **`Activity`:** the spans in which a recording sounds, in frames. Given a song's vocal stem, that is where someone sings.
+  Breaths and short gaps stay inside a phrase; clicks, spill and a noise floor are left out.
+- **`Energy`:** how strong the music is over time, from 0 to 1, from its loudness (BS.1770). A quiet master and a loud one
+  of the same music give the same curve.
+
+They measure level and loudness; they do not find a voice in a finished mix.
+
 ## Play samples
 
 A pool of sampler voices plays recorded sounds at any pitch, with an envelope, loops, velocity, pan, choke groups and voice

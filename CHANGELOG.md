@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `cantrips::analysis`: `Activity`, the spans in which a recording sounds, and
+  `Energy`, how strong it is over time from 0 to 1.
+
 ## 0.5.0
 
 ### Added
