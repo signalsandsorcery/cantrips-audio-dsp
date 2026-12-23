@@ -2,12 +2,12 @@
 
 # Cantrips
 
-**Small audio processors that work on plain buffers: gain, pan, meters, a compressor, a limiter and a sampler.**
+**Small audio processors that work on plain buffers: gain, pan, meters, an equaliser, a compressor, a limiter and a sampler.**
 
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.5.0). The crate includes gain, pan, balance, metering, compression, limiting and sample playback.
+**Status** · Early implementation (workspace 0.5.0). The crate includes gain, pan, balance, metering, equalising, compression, limiting and sample playback.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -86,6 +86,32 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **No added delay,** 1 to 8 channels with one shared gain, any block size, and safe on the audio thread like the limiter.
 
 It has no ceiling, so peaks can get through while it reacts. Put the limiter after it if that matters.
+
+## Equalise a buffer
+
+```rust
+use cantrips::biquad::{BiquadConfig, BiquadMode};
+use cantrips::eq::Equalizer;
+use std::error::Error;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let (mut left, mut right) = (vec![0.1_f32; 480], vec![0.1_f32; 480]);
+
+    let peak = |gain_db| BiquadConfig { mode: BiquadMode::Peak { gain_db }, freq_hz: 1_000.0, q: 1.0 };
+    let shelf = BiquadConfig { mode: BiquadMode::LowShelf { gain_db: 3.0 }, freq_hz: 120.0, q: 0.7 };
+    let mut eq = Equalizer::new(48_000, 2, &[shelf, peak(0.0)])?;
+    eq.process(&mut [&mut left[..], &mut right[..]])?;
+
+    eq.set_band(1, peak(-6.0))?; // heard over the next 20 ms
+    eq.process(&mut [&mut left[..], &mut right[..]])?;
+    Ok(())
+}
+```
+
+- **1 to 8 bands** in a row: low and high shelf, peak, low, high and band pass. 1 to 8 channels.
+- **No clicks.** A new frequency, `Q` or gain is reached in 20 ms, also when it changes again on the way.
+- **A band at 0 dB costs almost nothing** and passes finite samples bit for bit.
+- **Any block size** gives the same output, and `process` is safe on the audio thread like the limiter.
 
 ## Gain, pan and balance
 

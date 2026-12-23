@@ -156,6 +156,11 @@ impl Biquad {
         };
     }
 
+    /// `b0 b1 b2 a1 a2`.
+    pub(crate) fn coefficients(&self) -> [f64; 5] {
+        [self.b0, self.b1, self.b2, self.a1, self.a2]
+    }
+
     /// Clears internal filter state to zero.
     pub fn reset(&mut self) {
         self.z1 = 0.0;
