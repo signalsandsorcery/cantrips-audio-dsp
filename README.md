@@ -216,6 +216,34 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 They measure level and loudness; they do not find a voice in a finished mix.
 
+## Slow down, change the pitch
+
+`cantrips::stretch` plays a recording from half to twice its speed, and up to an octave lower or higher, each without the
+other.
+
+```rust
+use cantrips::stretch::Stretch;
+
+let sound: Vec<f32> = (0..48_000).map(|n| (n as f32 * 0.05).sin()).collect();
+let mut stretch = Stretch::new(48_000);
+stretch.set_speed(0.7);
+stretch.set_pitch(1.5); // a fifth up
+stretch.set_loop(Some((12_000, 36_000)));
+let (mut left, mut right) = ([0.0; 128], [0.0; 128]);
+// In the audio callback:
+stretch.process(&sound[..], &mut [&mut left, &mut right]);
+```
+
+- **While it plays** the speed and the pitch can change, a passage can repeat, and it can jump with no click.
+- **A passage may be cut anywhere:** its end is joined to its beginning, and the rounds never drift.
+- **An attack is heard once and at its time.** In a drum loop made for the test, with a bass under it, each of 64 hits is
+  there once at every speed that was tried from 50 to 200 %, within 5 ms of its place. Where a hit takes 8 ms to get loud, at
+  most one in 64 is heard twice.
+- **At its own speed and pitch** it gives the recording's own samples, bit for bit.
+- **Fixed memory,** whatever the length of the recording.
+
+It is waveform-similarity overlap-add (WSOLA) that lays its pieces around the attacks.
+
 ## Play samples
 
 A pool of sampler voices plays recorded sounds at any pitch, with an envelope, loops, velocity, pan, choke groups and voice
@@ -383,15 +411,15 @@ replaced by another crate or by your own code.
 | [Runecraft](https://signalsandsorcery.com/components/runecraft-audio-core/) | [runecraft-audio-core](https://github.com/signalsandsorcery/runecraft-audio-core) | Shared contracts, realtime safety, process isolation and realtime-safe logging: the floor every other component stands on |
 | [Orrery](https://signalsandsorcery.com/components/orrery-musical-time/) | [orrery-musical-time](https://github.com/signalsandsorcery/orrery-musical-time) | Tempo and meter, transports, bar, beat and sample maths, timed MIDI |
 | [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/) | [summoner-plugin-host](https://github.com/signalsandsorcery/summoner-plugin-host) | Out-of-process VST3 and Audio Unit plugin hosting with crash isolation |
-| [Aethergate](https://signalsandsorcery.com/components/aethergate-audio-platform/) | [aethergate-audio-platform](https://github.com/signalsandsorcery/aethergate-audio-platform) | Audio devices: CoreAudio, cpal, WASAPI and simulated devices |
-| [Leyline](https://signalsandsorcery.com/components/leyline-audio-graph/) | [leyline-audio-graph](https://github.com/signalsandsorcery/leyline-audio-graph) | A realtime audio graph with delay compensation and frame-timed events |
-| [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/signalsandsorcery/cantrips-audio-dsp) | Small audio processors over plain buffers, such as gain, pan, meters, a compressor, a limiter and a sampler |
-| [Scriptorium](https://signalsandsorcery.com/components/scriptorium-audio-media/) | [scriptorium-audio-media](https://github.com/signalsandsorcery/scriptorium-audio-media) | Decode and encode, a sample store, streaming voices, crash-safe recording |
+| [Aethergate](https://signalsandsorcery.com/components/aethergate-audio-platform/) | [aethergate-audio-platform](https://github.com/signalsandsorcery/aethergate-audio-platform) | Audio devices on macOS, Linux and Windows, and a simulated device for tests |
+| [Leyline](https://signalsandsorcery.com/components/leyline-audio-graph/) | [leyline-audio-graph](https://github.com/signalsandsorcery/leyline-audio-graph) | A realtime audio graph with delay compensation, frame-timed events and state that survives changes |
+| [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/signalsandsorcery/cantrips-audio-dsp) | Small audio processors over plain buffers: gain, pan, meters, a compressor, a limiter and a sampler |
+| [Scriptorium](https://signalsandsorcery.com/components/scriptorium-audio-media/) | [scriptorium-audio-media](https://github.com/signalsandsorcery/scriptorium-audio-media) | Decode and encode, a sample store, streaming from disk, crash-safe recording |
 | [Tapestry](https://signalsandsorcery.com/components/tapestry-session-model/) | [tapestry-session-model](https://github.com/signalsandsorcery/tapestry-session-model) | A crash-safe project store (tracks, clips, scenes and undo planned) |
 | [Procession](https://signalsandsorcery.com/components/procession-timeline-engine/) | [procession-timeline-engine](https://github.com/signalsandsorcery/procession-timeline-engine) | What plays in each block: regions, notes, automation, launches |
 | [Grimoire](https://signalsandsorcery.com/components/grimoire-daw-engine/) | [grimoire-daw-engine](https://github.com/signalsandsorcery/grimoire-daw-engine) | The assembled engine and its headless JSON-RPC protocol |
 | [Familiar](https://signalsandsorcery.com/components/familiar-plugin-sdk/) | [familiar-plugin-sdk](https://github.com/signalsandsorcery/familiar-plugin-sdk) | Early extension SDK: a processor ABI and panel permission checks (panel API planned) |
-| [Glyphwork](https://signalsandsorcery.com/components/glyphwork-audio-ui/) | [glyphwork-audio-ui](https://github.com/signalsandsorcery/glyphwork-audio-ui) | Audio UI helpers in TypeScript (widgets planned) |
+| [Glyphwork](https://signalsandsorcery.com/components/glyphwork-audio-ui/) | [glyphwork-audio-ui](https://github.com/signalsandsorcery/glyphwork-audio-ui) | Audio controls for web pages: slider, knob, fader, level meter, piano keys, line view, piano roll and curve lane |
 
 The interactive side has its own repositories.
 [Wayfinder](https://github.com/signalsandsorcery/wayfinder-interactive-music) chooses and times the change from one

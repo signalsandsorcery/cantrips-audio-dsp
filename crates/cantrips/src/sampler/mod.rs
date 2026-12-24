@@ -200,7 +200,7 @@
 //! `note_on` is called.
 
 mod envelope;
-mod kernel;
+pub(crate) mod kernel;
 mod note;
 mod outcome;
 mod player;
