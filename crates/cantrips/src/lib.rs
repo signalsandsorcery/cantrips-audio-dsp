@@ -5,6 +5,7 @@
 //! - [`meter`]: level, true-peak and loudness meters.
 //! - [`analysis`]: where a recording sounds, and how strong it is over time.
 //! - [`eq::Equalizer`]: filter bands in a row, with settings that glide.
+//! - [`drive::Drive`]: the rounded clipping of a guitar pedal.
 //! - [`compressor::Compressor`]: a compressor with a soft knee and a side-chain.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -13,6 +14,7 @@ pub mod analysis;
 pub mod biquad;
 pub mod compressor;
 pub mod delay;
+pub mod drive;
 pub mod eq;
 pub mod gain;
 pub mod limiter;

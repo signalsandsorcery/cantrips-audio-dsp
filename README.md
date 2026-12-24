@@ -2,12 +2,12 @@
 
 # Cantrips
 
-**Small audio processors that work on plain buffers: gain, pan, meters, an equaliser, a compressor, a limiter and a sampler.**
+**Small audio processors that work on plain buffers: gain, pan, meters, an equaliser, a drive, a compressor, a limiter and a sampler.**
 
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.5.0). The crate includes gain, pan, balance, metering, equalising, compression, limiting and sample playback.
+**Status** · Early implementation (workspace 0.5.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting and sample playback.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
