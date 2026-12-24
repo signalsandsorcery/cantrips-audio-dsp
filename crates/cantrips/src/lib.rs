@@ -5,6 +5,7 @@
 //! - [`meter`]: level, true-peak and loudness meters.
 //! - [`analysis`]: where a recording sounds, and how strong it is over time.
 //! - [`clip::Clip`]: a piece of a recording with its fades, for arrangers and editors.
+//! - [`held::Held`]: keys under a hand, so that the shortest tap is still heard.
 //! - [`join::Join`]: one sound joined to another at an exact frame, with no click.
 //! - [`eq::Equalizer`]: filter bands in a row, with settings that glide.
 //! - [`drive::Drive`]: the rounded clipping of a guitar pedal.
@@ -38,6 +39,7 @@ pub mod drive;
 pub mod eq;
 pub mod filter;
 pub mod gain;
+pub mod held;
 pub mod join;
 pub mod lfo;
 pub mod limiter;

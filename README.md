@@ -364,6 +364,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **On the audio thread** nothing allocates, locks or frees. A finished sound is kept until you call `collect_finished`
   elsewhere.
 
+## Play it by hand
+
+A quick tap can go down and up in the same block of audio. Its note would end where it begins, and nobody would hear it.
+`cantrips::held` keeps the keys and says when each note ends, at least 20 ms after it began:
+
+```rust
+use cantrips::held::Held;
+
+let mut held = Held::new(48_000);
+// On frame 0 key 60 goes down and up. 7 is what your instrument calls the note.
+assert_eq!(held.down(60, 7, 0), None);
+held.up(60, 0);
+// Ask in every block: from frame 768 on, 256 frames.
+for (note, frame) in held.over(768, 256) {
+    assert_eq!((note, frame), (7, 192)); // end this note on that frame of the block
+}
+```
+
+It works with the sampler and with any instrument, and it asks for no memory.
+
 ## Cut a recording into clips
 
 `cantrips::clip::Clip` is some frames of a sound, a level, and a fade at each end: what an arranger places on its timeline

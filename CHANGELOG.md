@@ -9,6 +9,9 @@
   change while it plays. It can jump, and repeat a passage whose end it joins
   to its beginning. Attacks are heard once and at their time. Its memory is
   fixed, and playing allocates nothing.
+- `cantrips::held`: `Held` keeps the keys a hand holds down and says on which
+  frame each note ends. A tap that goes down and up in one block still
+  sounds for 20 ms, or for as long as you say.
 - `cantrips::join`: `Join` lets one sound come in for another in the 10 ms
   before a cut, so there is no click and a note on the cut keeps its attack.
   `Stretch` joins its loops with it.
