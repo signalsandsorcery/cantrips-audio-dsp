@@ -114,6 +114,22 @@ impl Fade {
 /// Some frames of a sound, how loud, and how they fade in and out.
 ///
 /// The fields can be set freely. Frames that the sound does not have are silent.
+///
+/// A fade is at the clip's end, not at the sound's. So do not make a clip longer than its sound if the sound should
+/// fall: the fall would lie on the silence after it, and the sound would stop at full level, which is a click.
+///
+/// ```
+/// use cantrips::clip::{Clip, Fade};
+///
+/// let sound = vec![1.0f32; 100];
+/// let mut clip = Clip::whole(&sound);
+/// clip.fade_out = Fade::over(10);
+/// // The sound's last frame is nearly silent.
+/// assert!(clip.level(99) < 0.2);
+/// // In a clip that is longer than the sound it is at full level, and after it comes nothing.
+/// clip.frames = 200;
+/// assert_eq!(clip.level(99), 1.0);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clip<S> {
     /// The sound.
