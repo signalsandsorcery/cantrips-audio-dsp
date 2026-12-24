@@ -1,12 +1,12 @@
 //! A low frequency oscillator: a wave too slow to be heard as a tone, used to move something else.
 //!
 //! Added to a pitch it is vibrato, to a cutoff it is a wah, to a pulse width it is the slow shimmer of a
-//! string machine. It is not band-limited as [`Oscillator`](crate::Oscillator) is: at a few Hz there is
-//! nothing to limit, and the plain shapes are cheaper.
+//! string machine, to a level it is tremolo. It is not band-limited as an oscillator for tones has to be: at a
+//! few Hz there is nothing to limit, and the plain shapes are cheaper.
 
 use core::f32::consts::TAU;
 
-use cantrips::math::sinf;
+use crate::math::sinf;
 
 use crate::rate_in_range;
 
@@ -24,12 +24,11 @@ pub enum LfoShape {
 /// A slow wave between -1 and 1.
 ///
 /// ```
-/// use cantrips_synth::{Lfo, LfoShape, Oscillator, Shape, ratio};
+/// use cantrips::lfo::{Lfo, LfoShape};
 /// let mut lfo = Lfo::new(48_000, LfoShape::Sine);
-/// let mut osc = Oscillator::new(48_000, Shape::Saw);
-/// // Vibrato: five times a second, a quarter tone up and down.
-/// let sample = osc.tick(440.0 * ratio(0.5 * lfo.tick(5.0)));
-/// # assert!(sample.is_finite());
+/// // Tremolo: five times a second, between full level and half of it.
+/// let sample = 0.8 * (0.75 + 0.25 * lfo.tick(5.0));
+/// # assert!((0.4..=0.8).contains(&sample));
 /// ```
 #[derive(Clone, Debug)]
 pub struct Lfo {

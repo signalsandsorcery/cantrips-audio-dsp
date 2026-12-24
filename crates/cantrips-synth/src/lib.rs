@@ -5,9 +5,10 @@
 //!
 //! - [`Oscillator`]: sine, triangle, saw and pulse, with clean high notes.
 //! - [`Noise`]: white noise that repeats from its seed.
-//! - [`Filter`]: low, band and high pass with cutoff and resonance. It may be moved at every sample.
+//! - [`Filter`]: low, band and high pass with cutoff and resonance. It may be moved at every sample. It is
+//!   Cantrips' own, `cantrips::filter::Filter`, handed on under this name.
 //! - [`Envelope`]: attack, decay, sustain, release.
-//! - [`Lfo`]: a slow wave that moves other things.
+//! - [`Lfo`]: a slow wave that moves other things. It is Cantrips' own too, `cantrips::lfo::Lfo`.
 //! - [`Glide`]: a value that reaches its target in a set time.
 //! - [`hz`] and [`ratio`]: from keys and semitones to frequencies.
 //!
@@ -25,21 +26,19 @@
 #![warn(missing_docs)]
 
 mod envelope;
-mod filter;
 mod glide;
 mod instrument;
-mod lfo;
 mod noise;
 mod oscillator;
 mod param;
 mod pitch;
 
+pub use cantrips::filter::{Filter, FilterMode};
+pub use cantrips::lfo::{Lfo, LfoShape};
 pub use cantrips::sampler::NoteId;
 pub use envelope::Envelope;
-pub use filter::{Filter, FilterMode};
 pub use glide::Glide;
 pub use instrument::{Instrument, Mode, Playing, Voice};
-pub use lfo::{Lfo, LfoShape};
 pub use noise::Noise;
 pub use oscillator::{Oscillator, Shape};
 pub use param::{Curve, Param, Params, Unit};

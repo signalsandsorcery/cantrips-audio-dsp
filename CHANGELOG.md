@@ -12,6 +12,12 @@
 - `cantrips::join`: `Join` lets one sound come in for another in the 10 ms
   before a cut, so there is no click and a note on the cut keeps its attack.
   `Stretch` joins its loops with it.
+- `cantrips::filter` and `cantrips::lfo`: the synth kit's state variable
+  filter (`Filter`, `FilterMode`) and its slow wave (`Lfo`, `LfoShape`) are
+  parts of `cantrips` now, so that an effect can use them without the kit.
+  The kit hands both on under the names they had, `cantrips_synth::Filter`
+  and `cantrips_synth::Lfo`, and their samples are the same bits. The kit
+  therefore needs a `cantrips` later than 0.6.0.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.
