@@ -177,6 +177,34 @@ The tests include most of the EBU's synthetic test signals. EBU's own recordings
 "EBU Mode" compliance. On eight generated sounds at 44.1 and 48 kHz, loudness, range and true peak were within 0.1 of ffmpeg's
 figures.
 
+## Put a sound in a room
+
+**New:** the reverb's sound has not been judged by ear yet, and may still change.
+
+```rust
+use cantrips::reverb::{Reverb, ReverbConfig};
+use std::error::Error;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut left = vec![0.0_f32; 48_000];
+    let mut right = vec![0.0_f32; 48_000];
+    (left[0], right[0]) = (1.0, 1.0);
+
+    // The room alone, as a send of a mixer wants it.
+    let config = ReverbConfig { decay_ms: 2_000.0, mix: 1.0, ..ReverbConfig::DEFAULT };
+    let mut room = Reverb::new(48_000, config)?;
+    room.process(&mut left, &mut right)?;
+
+    let late = left[24_000..].iter().fold(0.0_f32, |p, x| p.max(x.abs()));
+    println!("half a second later it still rings at {late:.5}");
+    Ok(())
+}
+```
+
+- **The decay time is real.** Low tones fall by 60 dB in `decay_ms`, at any sample rate. `damping` lets high tones go sooner.
+- **A longer decay is not louder.** Without damping, steady noise comes back as strong as it went in.
+- **Settings glide,** so they can change while it sounds. All memory is asked for in `new`.
+
 ## Analyse a recording
 
 `cantrips::analysis` reads a whole recording ahead of time, so that something playing it later knows what is coming.

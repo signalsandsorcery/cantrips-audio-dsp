@@ -8,6 +8,7 @@
 //! - [`eq::Equalizer`]: filter bands in a row, with settings that glide.
 //! - [`drive::Drive`]: the rounded clipping of a guitar pedal.
 //! - [`compressor::Compressor`]: a compressor with a soft knee and a side-chain.
+//! - [`reverb::Reverb`]: a stereo room whose decay time is given in milliseconds.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -22,6 +23,7 @@ pub mod gain;
 pub mod limiter;
 pub mod math;
 pub mod meter;
+pub mod reverb;
 pub mod sampler;
 pub mod synth;
 
