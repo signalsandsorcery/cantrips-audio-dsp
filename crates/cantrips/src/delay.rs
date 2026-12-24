@@ -1,9 +1,13 @@
 //! Zero-allocation stereo send delay with feedback and one-pole damping (`#![deny(unsafe_code)]`).
 
+use crate::gain::{DEFAULT_GLIDE_MS, Glide};
+
 /// Frames the sound takes to move from one delay time to another.
 const TIME_FADE: usize = 512;
 
 /// Parameters for [`StereoDelay`].
+///
+/// Changed while it plays, feedback, damping and mix move to the new value over 480 frames.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DelayConfig {
     /// Delay time in samples (clamped to `1..=max_delay_samples`). Changed while it plays, the old time fades into the
@@ -35,8 +39,16 @@ pub struct StereoDelay {
     feedback: f32,
     damping: f32,
     mix: f32,
+    /// Feedback, damping and mix on their way to what was asked for.
+    glides: [Glide; 3],
+    gliding: bool,
     lp_l: f32,
     lp_r: f32,
+}
+
+/// A glide over 480 frames that starts at `value`: the delay does not know its sample rate.
+fn glide(value: f32) -> Glide {
+    Glide::new(48_000, DEFAULT_GLIDE_MS, value)
 }
 
 impl StereoDelay {
@@ -55,6 +67,8 @@ impl StereoDelay {
             feedback: 0.0,
             damping: 0.0,
             mix: 0.5,
+            glides: [glide(0.0), glide(0.0), glide(0.5)],
+            gliding: true,
             lp_l: 0.0,
             lp_r: 0.0,
         };
@@ -66,21 +80,25 @@ impl StereoDelay {
     pub fn set_config(&mut self, config: DelayConfig) {
         let max_d = self.buf_l.len().saturating_sub(1).max(1);
         self.delay_samples = config.delay_samples.clamp(1, max_d);
-        self.feedback = if config.feedback.is_finite() {
+        let feedback = if config.feedback.is_finite() {
             config.feedback.clamp(0.0, 0.95)
         } else {
             0.0
         };
-        self.damping = if config.damping.is_finite() {
+        let damping = if config.damping.is_finite() {
             config.damping.clamp(0.0, 0.99)
         } else {
             0.0
         };
-        self.mix = if config.mix.is_finite() {
+        let mix = if config.mix.is_finite() {
             config.mix.clamp(0.0, 1.0)
         } else {
             0.0
         };
+        for (glide, value) in self.glides.iter_mut().zip([feedback, damping, mix]) {
+            glide.set(value);
+        }
+        self.gliding = true;
     }
 
     /// Clears delay buffers and damping state to zero.
@@ -90,6 +108,10 @@ impl StereoDelay {
         self.write_pos = 0;
         self.fade_left = 0;
         self.started = false;
+        for g in &mut self.glides {
+            *g = glide(g.wanted());
+        }
+        self.gliding = true;
         self.lp_l = 0.0;
         self.lp_r = 0.0;
     }
@@ -109,6 +131,10 @@ impl StereoDelay {
             }
         }
         self.started = true;
+        if self.gliding {
+            [self.feedback, self.damping, self.mix] = self.glides.each_mut().map(Glide::step);
+            self.gliding = self.glides.iter().any(Glide::is_moving);
+        }
         let read_pos = (self.write_pos + cap - self.heard) % cap;
 
         let mut wet_l = self.buf_l[read_pos];
@@ -212,46 +238,67 @@ mod tests {
         assert_eq!((zl, zr), (0.0, 0.0));
     }
 
-    /// A 100 Hz sine at half scale through a delay whose time changes from frame 24,120 on, a crest; the
-    /// largest step between two samples from there on, and before.
-    fn turned(from: usize, to: &[usize], every: usize) -> (f32, f32) {
-        let config = |delay_samples| DelayConfig {
-            delay_samples,
-            feedback: 0.5,
-            damping: 0.0,
-            mix: 1.0,
-        };
-        let mut d = StereoDelay::new(48_000, config(from));
+    /// A 100 Hz sine at half scale through a delay that changes at a crest, by `to` one after the other in every block
+    /// of 64: the largest step between two samples from there on, and before the change or once it is over.
+    fn turned(from: DelayConfig, to: &[DelayConfig]) -> (f32, f32) {
+        let mut d = StereoDelay::new(48_000, from);
         let sine = |i: usize| (i as f32 * 100.0 / 48_000.0 * core::f32::consts::TAU).sin() * 0.5;
-        let mut out = Vec::new();
-        for i in 0..48_000 {
-            if i >= 24_120
-                && (i - 24_120) % every == 0
-                && let Some(&t) = to.get((i - 24_120) / every)
+        let (mut last, mut largest, mut own) = (0.0f32, 0.0f32, 0.0f32);
+        for i in 0..560_000 {
+            if i >= 48_120
+                && (i - 48_120) % 64 == 0
+                && let Some(&c) = to.get((i - 48_120) / 64)
             {
-                d.set_config(config(t));
+                d.set_config(c);
             }
             let (l, r) = d.process_sample(sine(i), sine(i));
             assert_eq!(l, r);
-            out.push(l);
+            let step = (l - last).abs();
+            last = l;
+            if (36_000..48_120).contains(&i) || i > 550_000 {
+                own = own.max(step);
+            } else if i >= 48_120 {
+                largest = largest.max(step);
+            }
         }
-        let step = |v: &[f32]| {
-            v.windows(2)
-                .map(|w| (w[1] - w[0]).abs())
-                .fold(0.0, f32::max)
-        };
-        let own = step(&out[12_000..24_000]);
-        (step(&out[24_000..]), own)
+        (largest, own)
     }
 
     #[test]
-    fn a_turned_time_does_not_jump() {
-        // One turn to a time half a wave away (the worst case), and a knob that moves in every block of 64.
-        let knob: Vec<usize> = (1..=60).map(|k| 4_800 + k * 37).collect();
-        for (name, to) in [("one turn", &[5_040][..]), ("a moving knob", &knob)] {
-            let (step, own) = turned(4_800, to, 64);
-            println!("{name}: largest step {step}, the sine's own {own}");
-            assert!(step < own * 2.0, "{name}: {step} against {own}");
+    fn a_turned_knob_does_not_jump() {
+        let base = DelayConfig {
+            delay_samples: 5_040, // half a wave late: the worst case
+            feedback: 0.5,
+            damping: 0.2,
+            mix: 1.0,
+        };
+        type Set = fn(&mut DelayConfig, f32);
+        let knobs: [(&str, Set, f32, f32); 7] = [
+            (
+                "time",
+                |c, v| c.delay_samples = v as usize,
+                4_800.0,
+                5_040.0,
+            ),
+            ("mix up", |c, v| c.mix = v, 0.0, 1.0),
+            ("mix down", |c, v| c.mix = v, 1.0, 0.0),
+            ("feedback up", |c, v| c.feedback = v, 0.0, 0.95),
+            ("feedback down", |c, v| c.feedback = v, 0.95, 0.0),
+            ("damping up", |c, v| c.damping = v, 0.0, 0.99),
+            ("damping down", |c, v| c.damping = v, 0.99, 0.0),
+        ];
+        for (name, set, a, b) in knobs {
+            for steps in [1, 10, 60] {
+                let at = |k: usize| {
+                    let mut c = base;
+                    set(&mut c, a + (b - a) * k as f32 / steps as f32);
+                    c
+                };
+                let to: Vec<_> = (1..=steps).map(at).collect();
+                let (step, own) = turned(at(0), &to);
+                println!("{name} in {steps}: largest step {step:.4}, the sound's own {own:.4}");
+                assert!(step < own * 2.0, "{name} in {steps}: {step} against {own}");
+            }
         }
     }
 
@@ -282,5 +329,31 @@ mod tests {
             d.process_sample(0.0, 0.0);
         }
         assert_eq!(echo(&mut d), Some(50), "the last one holds");
+    }
+
+    #[test]
+    fn settings_hold_at_once_in_silence_and_exactly_after_their_glide() {
+        let config = |feedback, damping, mix| DelayConfig {
+            delay_samples: 8,
+            feedback,
+            damping,
+            mix,
+        };
+        let mut d = StereoDelay::new(16, config(0.1, 0.1, 0.1));
+        d.set_config(config(0.7, 0.3, 0.6));
+        d.process_sample(0.0, 0.0);
+        assert_eq!((d.feedback, d.damping, d.mix), (0.7, 0.3, 0.6));
+        d.set_config(config(0.2, 0.5, 0.9));
+        d.process_sample(0.0, 0.0);
+        assert!(d.mix > 0.6 && d.mix < 0.61 && d.gliding);
+        for _ in 1..480 {
+            d.process_sample(0.0, 0.0);
+        }
+        assert_eq!((d.feedback, d.damping, d.mix), (0.2, 0.5, 0.9));
+        assert!(!d.gliding, "nothing is computed any more");
+        d.set_config(config(0.4, 0.4, 0.4));
+        d.reset();
+        d.process_sample(0.0, 0.0);
+        assert_eq!((d.feedback, d.damping, d.mix), (0.4, 0.4, 0.4));
     }
 }

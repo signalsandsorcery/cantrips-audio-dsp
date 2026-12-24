@@ -13,6 +13,9 @@
   time fades into the new one over 512 frames, and a change during a fade
   follows it. Before the first sample and after `reset` a new time holds at
   once, and with an unchanged time every sample is the same as before.
+- `StereoDelay`: feedback, damping and mix changed while it plays move to the
+  new value over 480 frames, as `Gain` does. With unchanged settings every
+  sample is the same as before.
 
 ## 0.5.0
 
