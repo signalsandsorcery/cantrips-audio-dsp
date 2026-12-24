@@ -312,6 +312,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 Not done: tempo (turn a note value into milliseconds yourself and set the knob), and making up for an effect that
 delays its sound while its place fades.
 
+To hear the five, each on a sound of the synth kit, without it and with it:
+`cargo run --release -p cantrips-synth --example hear_effects -- <folder>` writes ten WAV files.
+
 ## Analyse a recording
 
 `cantrips::analysis` reads a whole recording ahead of time, so that something playing it later knows what is coming.
