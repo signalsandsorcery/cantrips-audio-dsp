@@ -7,7 +7,7 @@
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.5.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, sample playback and clips. The synth kit, `cantrips-synth` 0.1.0, is in this repository and not on crates.io yet.
+**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, sample playback and clips. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -306,7 +306,7 @@ A second crate in this repository, [`cantrips-synth`](crates/cantrips-synth/READ
 oscillator, noise, a filter, an envelope, an LFO and a glide, and a frame that turns one voice into an instrument
 with chords, clean voice stealing, notes on exact frames, smoothed controls and a limiter at the end. You write
 what one note sounds like. Its README has a whole synth in one file and a tutorial in five small programs. It is
-new, is not on crates.io yet, and nobody has judged its sound by ear.
+new, and nobody has judged its sound by ear.
 
 ## Try it in a browser
 
