@@ -7,7 +7,7 @@
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
+**Status: [Ready to use](https://signalsandsorcery.com/components/#what-the-status-means).** Version 0.6.0 in this repository, tested automatically on macOS, Windows and Linux and in Chrome, and at work in more than 20 of our [example apps](https://signalsandsorcery.com/examples/). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, a rack of effects, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -268,6 +268,53 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **Nothing clicks.** The level takes at least 2 ms for a full swing, whatever the shape and whatever is turned.
 - **It is never louder than what comes in,** adds no delay and needs no memory beyond itself.
 
+## Put effects in a row
+
+**New:** nobody has heard the rack yet, and it may still change.
+
+```rust
+use cantrips::rack::{Kind, Rack, make};
+use std::error::Error;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut rack = Rack::new(48_000)?;
+    for kind in [Kind::Drive, Kind::Delay] {
+        // `insert` gives the effect back if the rack is full. This one is empty.
+        rack.insert(rack.len(), make(kind, 48_000)?).ok();
+    }
+    // What can be turned on the delay, and how far.
+    for (number, knob) in rack.knobs(1).unwrap_or_default().iter().enumerate() {
+        println!("{number}: {} from {} to {} {}", knob.name, knob.from, knob.to, knob.unit);
+    }
+    rack.set(1, 0, 250.0); // its time, in milliseconds
+
+    let mut left = vec![0.25_f32; 48_000];
+    let mut right = vec![0.25_f32; 48_000];
+    rack.process(&mut left[..24_000], &mut right[..24_000])?;
+    // While it plays: the delay before the drive, and the drive off. Neither clicks.
+    rack.move_to(1, 0);
+    rack.set_bypass(1, true);
+    rack.process(&mut left[24_000..], &mut right[24_000..])?;
+    Ok(())
+}
+```
+
+- **Up to sixteen effects,** each with knobs by number. `rack::make` has five ready: a delay, a chorus, a filter with a
+  sweep, a drive and a tremolo. Your own go in beside them: implement `rack::Effect`.
+- **Nothing clicks.** Each place fades over 10 ms when its effect is switched off or on, put in, moved or taken out. A
+  new order is numbered at once and heard after that fade.
+- **Nothing is made or dropped while it plays.** `insert` takes a finished effect; one that was removed waits until
+  `take_removed` hands it back. Before the first frame every change holds at once, so a rendering starts with the whole
+  chain.
+- **An effect that goes wrong cannot break the chain.** If one gives a value that is not a number, its place lets the
+  sound pass as it came, and `faults()` counts it.
+
+Not done: tempo (turn a note value into milliseconds yourself and set the knob), and making up for an effect that
+delays its sound while its place fades.
+
+To hear the five, each on a sound of the synth kit, without it and with it:
+`cargo run --release -p cantrips-synth --example hear_effects -- <folder>` writes ten WAV files.
+
 ## Analyse a recording
 
 `cantrips::analysis` reads a whole recording ahead of time, so that something playing it later knows what is coming.
@@ -490,6 +537,9 @@ of one core at 48 kHz. From `cargo test --release -p cantrips --test sampler_spe
 With [Node](https://nodejs.org) and Chrome, `node tools/web-test.mjs --lib --tests --features portable-math` runs the web
 tests.
 
+`node tools/rack-cost.mjs` measures what the rack and its effects cost as wasm: the time of a block of 128 frames, in
+Node, with no browser. It prints the commit it was built from.
+
 By default, macOS, Linux and Windows use the system's maths library. The `portable-math` feature uses the `libm` crate
 instead, so every platform can give the same bits. Other platforms always use it.
 
@@ -517,18 +567,18 @@ replaced by another crate or by your own code.
 | [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/) | [summoner-plugin-host](https://github.com/signalsandsorcery/summoner-plugin-host) | Out-of-process VST3 and Audio Unit plugin hosting with crash isolation |
 | [Aethergate](https://signalsandsorcery.com/components/aethergate-audio-platform/) | [aethergate-audio-platform](https://github.com/signalsandsorcery/aethergate-audio-platform) | Audio devices on macOS, Linux and Windows, and a simulated device for tests |
 | [Leyline](https://signalsandsorcery.com/components/leyline-audio-graph/) | [leyline-audio-graph](https://github.com/signalsandsorcery/leyline-audio-graph) | A realtime audio graph with delay compensation, frame-timed events and state that survives changes |
-| [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/signalsandsorcery/cantrips-audio-dsp) | Small audio processors over plain buffers: gain, pan, meters, a compressor, a limiter and a sampler |
-| [Scriptorium](https://signalsandsorcery.com/components/scriptorium-audio-media/) | [scriptorium-audio-media](https://github.com/signalsandsorcery/scriptorium-audio-media) | Decode and encode, a sample store, streaming from disk, crash-safe recording |
+| [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/signalsandsorcery/cantrips-audio-dsp) | Effects, a sampler, time-stretch, meters and a synth kit, on plain audio buffers |
+| [Scriptorium](https://signalsandsorcery.com/components/scriptorium-audio-media/) | [scriptorium-audio-media](https://github.com/signalsandsorcery/scriptorium-audio-media) | WAV, AIFF, FLAC and MIDI files, crash-safe recording, streaming from disk and a sample store |
 | [Tapestry](https://signalsandsorcery.com/components/tapestry-session-model/) | [tapestry-session-model](https://github.com/signalsandsorcery/tapestry-session-model) | A crash-safe project store (tracks, clips, scenes and undo planned) |
 | [Procession](https://signalsandsorcery.com/components/procession-timeline-engine/) | [procession-timeline-engine](https://github.com/signalsandsorcery/procession-timeline-engine) | What plays in each block: regions, notes, automation, launches |
 | [Grimoire](https://signalsandsorcery.com/components/grimoire-daw-engine/) | [grimoire-daw-engine](https://github.com/signalsandsorcery/grimoire-daw-engine) | The assembled engine and its headless JSON-RPC protocol |
-| [Familiar](https://signalsandsorcery.com/components/familiar-plugin-sdk/) | [familiar-plugin-sdk](https://github.com/signalsandsorcery/familiar-plugin-sdk) | Early extension SDK: a processor ABI and panel permission checks (panel API planned) |
-| [Glyphwork](https://signalsandsorcery.com/components/glyphwork-audio-ui/) | [glyphwork-audio-ui](https://github.com/signalsandsorcery/glyphwork-audio-ui) | Audio controls for web pages: slider, knob, fader, level meter, piano keys, line view, piano roll and curve lane |
+| [Familiar](https://signalsandsorcery.com/components/familiar-plugin-sdk/) | [familiar-plugin-sdk](https://github.com/signalsandsorcery/familiar-plugin-sdk) | Extension SDK: processors, instruments and panel permission checks (next: a panel API) |
+| [Glyphwork](https://signalsandsorcery.com/components/glyphwork-audio-ui/) | [glyphwork-audio-ui](https://github.com/signalsandsorcery/glyphwork-audio-ui) | Audio widgets for web pages: knobs, faders, meters, piano keys, a piano roll, waveforms |
 
 The interactive side has its own repositories.
 [Wayfinder](https://github.com/signalsandsorcery/wayfinder-interactive-music) chooses and times the change from one
-part of a song to the next, [Minstrel](https://github.com/signalsandsorcery/minstrel-audio-player) is the player
-prototype, and the [`.sasplay` contract](https://github.com/signalsandsorcery/runepact-contract) defines the file
+part of a song to the next, [Minstrel](https://github.com/signalsandsorcery/minstrel-audio-player) is the player,
+a developer preview, and the [`.sasplay` contract](https://github.com/signalsandsorcery/runepact-contract) defines the file
 between them.
 
 Dependencies point down, never up. A component may depend on components in the rows below it, never on one above

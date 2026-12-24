@@ -17,6 +17,7 @@ use cantrips::eq::Equalizer;
 use cantrips::filter::{Filter, FilterMode};
 use cantrips::lfo::{Lfo, LfoShape};
 use cantrips::limiter::{Limiter, LimiterConfig};
+use cantrips::rack::{Kind, Rack, make};
 use cantrips::reverb::{Reverb, ReverbConfig};
 use cantrips::tremolo::{Tremolo, TremoloConfig};
 
@@ -178,6 +179,26 @@ fn tremolo(rate: u32) -> u64 {
     })
 }
 
+/// The five ready effects in a rack, with knobs turned, one switched off and on, one moved and one taken out.
+fn rack(rate: u32) -> u64 {
+    let mut rack = Rack::new(rate).unwrap();
+    for kind in Kind::ALL {
+        assert!(rack.insert(usize::MAX, make(kind, rate).unwrap()).is_ok());
+    }
+    played(|block, left, right| {
+        match block {
+            // The delay's time and ping-pong, the filter's sweep, the drive's mix.
+            10 => assert!(rack.set(0, 0, 90.0) && rack.set(0, 4, 1.0)),
+            20 => assert!(rack.set(2, 3, 2.5) && rack.set(2, 0, 1.0) && rack.set(3, 3, 0.4)),
+            30 => assert!(rack.set_bypass(1, true)),
+            40 => assert!(rack.move_to(0, 4)),
+            50 => assert!(rack.set_bypass(0, false) && rack.remove(1)),
+            _ => {}
+        }
+        rack.process(left, right).unwrap();
+    })
+}
+
 /// The filter with its cutoff moved by the slow wave at every sample: the two parts in one, in every shape and kind.
 fn swept_filter(rate: u32) -> u64 {
     let mut filters = [Filter::new(rate), Filter::new(rate)];
@@ -228,7 +249,7 @@ type Effect = fn(u32) -> u64;
 #[test]
 fn every_effect_gives_the_recorded_bits() {
     let mut found = vec![("clip", 0, clip())];
-    let effects: [(&str, Effect); 8] = [
+    let effects: [(&str, Effect); 9] = [
         ("drive", drive),
         ("reverb", reverb),
         ("equalizer", equalizer),
@@ -237,6 +258,7 @@ fn every_effect_gives_the_recorded_bits() {
         ("swept filter", swept_filter),
         ("chorus", chorus),
         ("tremolo", tremolo),
+        ("rack", rack),
     ];
     for (name, effect) in effects {
         found.extend([44_100, 48_000].map(|rate| (name, rate, effect(rate))));
@@ -259,6 +281,8 @@ fn every_effect_gives_the_recorded_bits() {
         ("chorus", 48_000, 0x6db6_3cc3_bda9_e6a0),
         ("tremolo", 44_100, 0x587f_9a33_2896_d359),
         ("tremolo", 48_000, 0x6305_0cb9_4986_af38),
+        ("rack", 44_100, 0xd07d_9178_dc64_cdc3),
+        ("rack", 48_000, 0x6e40_b558_2524_6f31),
     ];
     let list = |all: &[(&str, u32, u64)]| {
         let lines = all.iter().map(|(n, r, h)| format!("{n} {r}: {h:#018x}\n"));

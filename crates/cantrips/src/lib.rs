@@ -16,16 +16,17 @@
 //!   an effect whose delay moves.
 //! - [`chorus::Chorus`]: one sound made to seem several.
 //! - [`tremolo::Tremolo`]: the level goes down and up, or the sound swings from side to side.
+//! - [`rack::Rack`]: up to sixteen effects in a row, changed while it plays with no click.
 //! - [`filter::Filter`]: low, band and high pass with cutoff and resonance, which may be moved at every sample.
 //! - [`lfo::Lfo`]: a slow wave that moves other things.
 //!
 //! # Sample rates
 //!
 //! Whatever takes sound in and gives sound out checks its sample rate when it is made, and refuses one that is not
-//! within 8,000 to 192,000 Hz with its own error: each effect here, and the instrument of the synth kit. The parts
-//! that such a thing is built from, [`filter::Filter`] and [`lfo::Lfo`], trust the rate they are given. They cannot
-//! fail, so that a voice may be made of them without a check on every part; a rate out of range they bring into it,
-//! and are then out of tune. So check the rate once, where it comes in.
+//! within 8,000 to 192,000 Hz with its own error: each effect here, the rack, and the instrument of the synth kit. The
+//! parts that such a thing is built from, [`filter::Filter`] and [`lfo::Lfo`], trust the rate they are given. They
+//! cannot fail, so that a voice may be made of them without a check on every part; a rate out of range they bring into
+//! it, and are then out of tune. So check the rate once, where it comes in.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -45,6 +46,7 @@ pub mod lfo;
 pub mod limiter;
 pub mod math;
 pub mod meter;
+pub mod rack;
 pub mod reverb;
 pub mod sampler;
 pub mod stretch;

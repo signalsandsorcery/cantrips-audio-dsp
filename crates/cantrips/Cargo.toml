@@ -24,3 +24,9 @@ libm = "=0.2.16"
 name = "web"
 path = "examples/web/web.rs"
 crate-type = ["cdylib"]
+
+# What the rack costs as wasm. `node tools/rack-cost.mjs` builds it, runs it and takes the time.
+[[example]]
+name = "rack_cost"
+path = "examples/rack_cost/rack_cost.rs"
+crate-type = ["cdylib"]
