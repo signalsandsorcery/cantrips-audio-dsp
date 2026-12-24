@@ -23,6 +23,9 @@
 - `Pool::position` and `Voice::position`: where in its sound a note is.
 - `Loop::find`, which moves the end of a loop to where it is heard least and
   sets the crossfade's shape.
+- `cantrips::reverb::Reverb`, a stereo reverb with a decay time, damping, a
+  pre-delay and a mix. Changed settings glide. Its sound is new and may still
+  change.
 - `cantrips::analysis`: `Activity`, the spans in which a recording sounds, and
   `Energy`, how strong it is over time from 0 to 1.
 
