@@ -39,6 +39,15 @@
   to side. The level takes 2 ms for a full swing at the least, so a square
   chops without a click and no setting clicks either. It is new, and nobody
   has judged it by ear.
+- `cantrips::rack`: `Rack`, up to sixteen effects in a row with knobs by
+  number. An effect can be put in, taken out, moved and switched off while
+  it plays: its place fades over 10 ms, and a new order is heard after that
+  fade. Nothing is made or dropped while it plays; a removed effect is
+  handed back by `take_removed`. Anything that implements `rack::Effect` can
+  stand in it, and `rack::make` has five ready: a delay with its time in
+  milliseconds, the chorus, a filter with a sweep, the drive with a mix, and
+  the tremolo. `rack::Knob` describes a knob: its name, unit, range and
+  where it starts.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.

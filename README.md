@@ -7,7 +7,7 @@
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
+**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, a rack of effects, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -267,6 +267,50 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **`pan`** lets the right side run up to half a cycle ahead, so that the sound swings from side to side.
 - **Nothing clicks.** The level takes at least 2 ms for a full swing, whatever the shape and whatever is turned.
 - **It is never louder than what comes in,** adds no delay and needs no memory beyond itself.
+
+## Put effects in a row
+
+**New:** nobody has heard the rack yet, and it may still change.
+
+```rust
+use cantrips::rack::{Kind, Rack, make};
+use std::error::Error;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut rack = Rack::new(48_000)?;
+    for kind in [Kind::Drive, Kind::Delay] {
+        // `insert` gives the effect back if the rack is full. This one is empty.
+        rack.insert(rack.len(), make(kind, 48_000)?).ok();
+    }
+    // What can be turned on the delay, and how far.
+    for (number, knob) in rack.knobs(1).unwrap_or_default().iter().enumerate() {
+        println!("{number}: {} from {} to {} {}", knob.name, knob.from, knob.to, knob.unit);
+    }
+    rack.set(1, 0, 250.0); // its time, in milliseconds
+
+    let mut left = vec![0.25_f32; 48_000];
+    let mut right = vec![0.25_f32; 48_000];
+    rack.process(&mut left[..24_000], &mut right[..24_000])?;
+    // While it plays: the delay before the drive, and the drive off. Neither clicks.
+    rack.move_to(1, 0);
+    rack.set_bypass(1, true);
+    rack.process(&mut left[24_000..], &mut right[24_000..])?;
+    Ok(())
+}
+```
+
+- **Up to sixteen effects,** each with knobs by number. `rack::make` has five ready: a delay, a chorus, a filter with a
+  sweep, a drive and a tremolo. Your own go in beside them: implement `rack::Effect`.
+- **Nothing clicks.** Each place fades over 10 ms when its effect is switched off or on, put in, moved or taken out. A
+  new order is numbered at once and heard after that fade.
+- **Nothing is made or dropped while it plays.** `insert` takes a finished effect; one that was removed waits until
+  `take_removed` hands it back. Before the first frame every change holds at once, so a rendering starts with the whole
+  chain.
+- **An effect that goes wrong cannot break the chain.** If one gives a value that is not a number, its place lets the
+  sound pass as it came, and `faults()` counts it.
+
+Not done: tempo (turn a note value into milliseconds yourself and set the knob), and making up for an effect that
+delays its sound while its place fades.
 
 ## Analyse a recording
 
