@@ -17,4 +17,4 @@ readme = "README.md"
 portable-math = ["cantrips/portable-math"]
 
 [dependencies]
-cantrips = { path = "../cantrips", version = "0.5.0" }
+cantrips = { path = "../cantrips", version = "0.6.0" }

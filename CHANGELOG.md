@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-24)
 
 ### Added
 
@@ -13,6 +13,7 @@
   with glide, a table of smoothed controls and a limiter at the end. It
   depends on `cantrips` only. See `crates/cantrips-synth/README.md`. It is not on crates.io yet.
 - A test that pins the output of `cantrips::synth`, which is unchanged.
+- `cantrips::eq`: an equaliser of 1 to 8 bands whose settings glide.
 - `cantrips::drive`: `Drive`, the rounded clipping of a guitar pedal, with
   drive, tone and level that glide, and with little that folds back.
 - `cantrips::clip`: `Clip`, some frames of a recording with a level and fades,
