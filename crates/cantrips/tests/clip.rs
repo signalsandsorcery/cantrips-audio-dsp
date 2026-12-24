@@ -203,8 +203,9 @@ fn what_is_not_there_is_silent_and_nothing_is_cut_outside() {
     };
     for part in [endless, endless.part(10..90).unwrap()] {
         assert_eq!(heard(&part, 0, 100), silent);
+        // Where a number has 32 bits, as in a browser, such a fade is 4 thousand million frames long.
         let level = part.level(50);
-        assert!(level > 0.0 && level < 1e-30, "{level}");
+        assert!(level > 0.0 && level < 1e-12, "{level}");
     }
     assert_eq!(heard(&Clip::whole(&sound), isize::MAX, 100), silent);
     assert_eq!(heard(&Clip::whole(&sound), isize::MIN, 100), silent);
