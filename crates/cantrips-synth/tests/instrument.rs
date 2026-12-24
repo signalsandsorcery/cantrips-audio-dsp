@@ -718,6 +718,145 @@ fn rates_and_voices_are_brought_into_range() {
     assert_eq!(made, 32);
 }
 
+/// The same notes for an instrument with its limiter and for one without.
+fn a_chord(synth: &mut Instrument<Classic>, volume: f32) -> (Vec<f32>, Vec<f32>) {
+    synth.set(CUTOFF, 1_200.0);
+    synth.set(VOLUME, volume);
+    for (n, key) in [45.0f32, 52.25, 57.0, 60.5, 64.0, 69.0]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(synth.note_on(NoteId(n as u64), key, 0.9, 700 * n));
+        assert!(synth.note_off(NoteId(n as u64), 15_000 + 900 * n));
+    }
+    render(synth, 30_000, 128)
+}
+
+#[test]
+fn without_its_limiter_an_instrument_sounds_the_same_under_the_ceiling_bit_for_bit() {
+    let mut limited = classic(RATE, 8);
+    let mut plain = classic(RATE, 8).without_limiter();
+    let (ceiling, quiet) = (limited.ceiling(), 0.12);
+    let with = a_chord(&mut limited, quiet);
+    let without = a_chord(&mut plain, quiet);
+    // The chord is a sound, and the limiter had nothing to do.
+    assert!(
+        peak(&with.0) > 0.1 && peak(&with.0) < 0.9 * ceiling,
+        "{}",
+        peak(&with.0)
+    );
+    assert_eq!(with, without);
+    assert_eq!((limited.faults(), plain.faults()), (0, 0));
+}
+
+#[test]
+fn without_its_limiter_nothing_holds_an_instrument_under_a_ceiling() {
+    let mut limited = classic(RATE, 8);
+    let mut plain = classic(RATE, 8).without_limiter();
+    let ceiling = limited.ceiling();
+    assert!((ceiling - 0.708).abs() < 0.001);
+    assert_eq!(plain.ceiling(), f32::INFINITY);
+    // There is no ceiling to move.
+    plain.set_ceiling_db(-24.0);
+    assert_eq!(plain.ceiling(), f32::INFINITY);
+
+    let with = a_chord(&mut limited, 1.0);
+    let without = a_chord(&mut plain, 1.0);
+    assert!(peak(&with.0) <= ceiling);
+    assert!(peak(&without.0) > 1.5 * ceiling, "{}", peak(&without.0));
+    assert!(without.0.iter().chain(&without.1).all(|x| x.is_finite()));
+    // Loud is the quiet chord times a factor, sample for sample: nothing was in the way. The volume control
+    // is the last thing in this voice, so the two differ only by rounding.
+    let mut quiet = classic(RATE, 8).without_limiter();
+    let quiet = a_chord(&mut quiet, 0.5);
+    for (n, (loud, quiet)) in without.0.iter().zip(&quiet.0).enumerate() {
+        assert!(
+            (loud - 2.0 * quiet).abs() <= 1e-5,
+            "frame {n}: {loud} and {quiet}"
+        );
+    }
+}
+
+/// A voice whose numbers are so large that two of them add up to none.
+struct Huge(bool);
+
+impl Voice for Huge {
+    fn start(&mut self, _note: &Playing) {
+        self.0 = true;
+    }
+    fn release(&mut self) {
+        self.0 = false;
+    }
+    fn tick(&mut self, _note: &Playing, _controls: &[f32]) -> [f32; 2] {
+        if self.0 {
+            [f32::MAX, -f32::MAX]
+        } else {
+            [0.0, 0.0]
+        }
+    }
+    fn level(&self) -> f32 {
+        1.0
+    }
+    fn is_silent(&self) -> bool {
+        !self.0
+    }
+    fn reset(&mut self) {
+        self.0 = false;
+    }
+}
+
+#[test]
+fn without_a_limiter_a_sum_that_is_no_number_is_silence_and_is_counted() {
+    let mut synth = Instrument::new(RATE, &[], 4, |_| Huge(false)).without_limiter();
+    // One such voice alone gives numbers, and they pass.
+    assert!(synth.note_on(NoteId(1), 60.0, 1.0, 0));
+    assert!(synth.note_on(NoteId(2), 64.0, 1.0, 100));
+    assert!(synth.note_off(NoteId(2), 150));
+    let (left, right) = render(&mut synth, 300, 64);
+    for n in 0..300 {
+        let both = (100..150).contains(&n);
+        let want = if both {
+            (0.0, 0.0)
+        } else {
+            (f32::MAX, -f32::MAX)
+        };
+        assert_eq!((left[n], right[n]), want, "frame {n}");
+    }
+    // Both sides of 50 frames.
+    assert_eq!(synth.faults(), 100);
+}
+
+#[test]
+fn notes_that_are_taken_away_are_counted() {
+    let mut synth = probe(4);
+    for n in 0..4u64 {
+        synth.note_on(NoteId(n), 60.0 + n as f32, 1.0, 0);
+    }
+    render(&mut synth, 1_000, 128);
+    assert_eq!((synth.sounding(), synth.taken_away()), (4, 0));
+    // A fifth key takes one away, and three more take three.
+    synth.note_on(NoteId(4), 70.0, 1.0, 0);
+    render(&mut synth, 1_000, 128);
+    assert_eq!((synth.sounding(), synth.taken_away()), (4, 1));
+    for n in 5..8u64 {
+        synth.note_on(NoteId(n), 60.0 + n as f32, 1.0, 10 * n as usize);
+    }
+    render(&mut synth, 1_000, 128);
+    assert_eq!((synth.sounding(), synth.taken_away()), (4, 4));
+    // A note that ends by itself was not taken away, and a new one in its place takes nothing.
+    for n in 4..8u64 {
+        synth.note_off(NoteId(n), 0);
+    }
+    render(&mut synth, 1_000, 128);
+    synth.note_on(NoteId(9), 50.0, 1.0, 0);
+    render(&mut synth, 1_000, 128);
+    assert_eq!((synth.sounding(), synth.taken_away()), (1, 4));
+    // Nor is a note that the app silences itself.
+    synth.all_sound_off();
+    render(&mut synth, 1_000, 128);
+    assert_eq!((synth.sounding(), synth.taken_away()), (0, 4));
+}
+
 #[test]
 #[ignore = "prints the sizes for the README"]
 fn sizes() {

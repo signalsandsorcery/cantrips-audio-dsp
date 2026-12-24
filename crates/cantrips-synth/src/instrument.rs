@@ -8,7 +8,8 @@
 //! - **Exact frames.** A note starts and ends on the frame you name, wherever that is in a block.
 //! - **One-voice playing** with glide, as on a classic solo synth.
 //! - **Controls.** Every value of your table reaches a new setting in 20 ms.
-//! - **A limiter** is last. Whatever a voice does, no sample leaves above the ceiling.
+//! - **A limiter** is last. Whatever a voice does, no sample leaves above the ceiling. An app that adds several
+//!   instruments up and limits their sum makes each of them [`without_limiter`](Instrument::without_limiter).
 
 use cantrips::limiter::{Limiter, LimiterConfig};
 use cantrips::sampler::NoteId;
@@ -142,7 +143,7 @@ enum What {
 /// away within 5 ms, the fade that is nearest its end is cut short, which can be heard as a small step.
 ///
 /// **The limiter** is `cantrips::limiter::Limiter` with its safety settings: a ceiling of -3 dBFS. Sound under
-/// the ceiling passes bit for bit.
+/// the ceiling passes bit for bit. [`without_limiter`](Self::without_limiter) leaves it out.
 pub struct Instrument<V> {
     rate: u32,
     params: Params,
@@ -161,10 +162,12 @@ pub struct Instrument<V> {
     held: [(NoteId, f32); HELD_KEYS],
     held_count: usize,
     lead: Option<usize>,
-    limiter: Limiter,
+    /// `None` for an instrument without one.
+    limiter: Option<Limiter>,
     fade_frames: u32,
     order: u64,
     faults: u64,
+    taken_away: u64,
 }
 
 impl<V: Voice> Instrument<V> {
@@ -211,12 +214,31 @@ impl<V: Voice> Instrument<V> {
             held: [(NoteId(0), 0.0); HELD_KEYS],
             held_count: 0,
             lead: None,
-            limiter: Limiter::new(rate, 2, LimiterConfig::SAFETY)
-                .expect("a limiter has 1 to 8 channels"),
+            limiter: Some(
+                Limiter::new(rate, 2, LimiterConfig::SAFETY)
+                    .expect("a limiter has 1 to 8 channels"),
+            ),
             fade_frames: ((FADE * rate_in_range(rate)) as u32).max(1),
             order: 0,
             faults: 0,
+            taken_away: 0,
         }
+    }
+
+    /// The same instrument without its limiter. It is for an app that adds several instruments up and has one
+    /// limiter of its own after the sum: there a limiter in each instrument would hold a part down that the sum
+    /// has room for.
+    ///
+    /// Nothing holds a sample under a ceiling then: [`ceiling`](Self::ceiling) gives infinity and
+    /// [`set_ceiling_db`](Self::set_ceiling_db) does nothing. Sound that the limiter would have let pass is the
+    /// same, bit for bit. A value that is not a number still never leaves: see [`faults`](Self::faults).
+    ///
+    /// Call it where the instrument is made, as in `Instrument::new(..).without_limiter()`. It frees the
+    /// limiter's memory, so it is not for the audio thread.
+    #[must_use]
+    pub fn without_limiter(mut self) -> Self {
+        self.limiter = None;
+        self
     }
 
     /// Starts a note `frame` frames into the next block, or later if `frame` is beyond that block.
@@ -348,22 +370,38 @@ impl<V: Voice> Instrument<V> {
             .count()
     }
 
-    /// The highest level a sample can leave with, as a factor: 0.708 for -3 dBFS.
+    /// The highest level a sample can leave with, as a factor: 0.708 for -3 dBFS. Infinity for an instrument
+    /// [`without_limiter`](Self::without_limiter).
     #[must_use]
     pub fn ceiling(&self) -> f32 {
-        self.limiter.ceiling()
+        self.limiter
+            .as_ref()
+            .map_or(f32::INFINITY, Limiter::ceiling)
     }
 
     /// Moves the ceiling, from -24 to 0 dBFS. It slides there in 20 ms. A value that is not a number is ignored.
+    /// An instrument [`without_limiter`](Self::without_limiter) has no ceiling to move.
     pub fn set_ceiling_db(&mut self, db: f32) {
-        self.limiter.set_ceiling_db(db);
+        if let Some(limiter) = &mut self.limiter {
+            limiter.set_ceiling_db(db);
+        }
     }
 
     /// How often a voice gave a value that is not a number and was silenced for it. It should stay 0: a higher
     /// count points at a mistake in the voice.
+    ///
+    /// [`without_limiter`](Self::without_limiter) it also counts each sample at which the voices, each with a
+    /// number, added up to none. That sample is silence.
     #[must_use]
     pub fn faults(&self) -> u64 {
         self.faults
+    }
+
+    /// How many notes were taken away to make room for a new one, since the instrument was made. While it
+    /// grows, more keys are played at once than the instrument has voices, and an app can say so.
+    #[must_use]
+    pub fn taken_away(&self) -> u64 {
+        self.taken_away
     }
 
     /// Writes the next block into `left` and `right`, in place of what they held. Any length. If one is longer,
@@ -393,9 +431,22 @@ impl<V: Voice> Instrument<V> {
         for event in &mut self.queue {
             event.frame = event.frame.saturating_sub(frames);
         }
-        // It fails only for a wrong number of channels or unequal lengths.
-        let limited = self.limiter.process(&mut [left, right]);
-        debug_assert!(limited.is_ok());
+        match &mut self.limiter {
+            Some(limiter) => {
+                // It fails only for a wrong number of channels or unequal lengths.
+                let limited = limiter.process(&mut [left, right]);
+                debug_assert!(limited.is_ok());
+            }
+            None => {
+                // Every voice gave numbers, but very large ones can add up to none.
+                for sample in left.iter_mut().chain(right.iter_mut()) {
+                    if !sample.is_finite() {
+                        *sample = 0.0;
+                        self.faults += 1;
+                    }
+                }
+            }
+        }
     }
 
     /// Puts an event into the queue: a control change behind the control changes of its frame and before that
@@ -562,9 +613,10 @@ impl<V: Voice> Instrument<V> {
                     .filter(|(_, slot)| slot.state == State::Held)
                     .min_by_key(|(_, slot)| slot.order)
             };
-            let taken = quietest.or_else(oldest).map(|(index, _)| index);
-            if let Some(index) = taken {
+            let goes = quietest.or_else(oldest).map(|(index, _)| index);
+            if let Some(index) = goes {
                 self.slots[index].state = State::Fading(self.fade_frames);
+                self.taken_away += 1;
             }
         }
         if let Some(free) = self.slots.iter().position(|slot| slot.state == State::Free) {
