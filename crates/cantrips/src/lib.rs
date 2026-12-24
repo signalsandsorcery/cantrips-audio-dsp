@@ -11,6 +11,9 @@
 //! - [`stretch::Stretch`]: a recording slower or faster at its own pitch.
 //! - [`compressor::Compressor`]: a compressor with a soft knee and a side-chain.
 //! - [`reverb::Reverb`]: a stereo room whose decay time is given in milliseconds.
+//! - [`delay::StereoDelay`]: an echo with feedback, damping and ping-pong, and [`delay::DelayLine`], the line under
+//!   an effect whose delay moves.
+//! - [`chorus::Chorus`]: one sound made to seem several.
 //! - [`filter::Filter`]: low, band and high pass with cutoff and resonance, which may be moved at every sample.
 //! - [`lfo::Lfo`]: a slow wave that moves other things.
 //!
@@ -26,6 +29,7 @@
 
 pub mod analysis;
 pub mod biquad;
+pub mod chorus;
 pub mod clip;
 pub mod compressor;
 pub mod delay;

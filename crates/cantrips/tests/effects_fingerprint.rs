@@ -9,6 +9,7 @@
 #![cfg(feature = "portable-math")]
 
 use cantrips::biquad::{BiquadConfig, BiquadMode};
+use cantrips::chorus::{Chorus, ChorusConfig};
 use cantrips::clip::{Clip, Fade};
 use cantrips::compressor::{Compressor, CompressorConfig, CurveMode, DetectorMode};
 use cantrips::drive::{Drive, DriveConfig};
@@ -141,6 +142,21 @@ fn limiter(rate: u32) -> u64 {
     })
 }
 
+fn chorus(rate: u32) -> u64 {
+    let mut chorus = Chorus::new(rate, ChorusConfig::DEFAULT).unwrap();
+    played(|block, left, right| {
+        if block == 30 {
+            chorus.set_config(ChorusConfig {
+                rate_hz: 4.3,
+                depth: 0.9,
+                width: 0.4,
+                mix: 0.8,
+            });
+        }
+        chorus.process(left, right).unwrap();
+    })
+}
+
 /// The filter with its cutoff moved by the slow wave at every sample: the two parts in one, in every shape and kind.
 fn swept_filter(rate: u32) -> u64 {
     let mut filters = [Filter::new(rate), Filter::new(rate)];
@@ -191,13 +207,14 @@ type Effect = fn(u32) -> u64;
 #[test]
 fn every_effect_gives_the_recorded_bits() {
     let mut found = vec![("clip", 0, clip())];
-    let effects: [(&str, Effect); 6] = [
+    let effects: [(&str, Effect); 7] = [
         ("drive", drive),
         ("reverb", reverb),
         ("equalizer", equalizer),
         ("compressor", compressor),
         ("limiter", limiter),
         ("swept filter", swept_filter),
+        ("chorus", chorus),
     ];
     for (name, effect) in effects {
         found.extend([44_100, 48_000].map(|rate| (name, rate, effect(rate))));
@@ -216,6 +233,8 @@ fn every_effect_gives_the_recorded_bits() {
         ("limiter", 48_000, 0x3d3a_5ec5_9903_3e0c),
         ("swept filter", 44_100, 0xeb89_d924_7447_ef68),
         ("swept filter", 48_000, 0x050e_7b10_76b2_5959),
+        ("chorus", 44_100, 0xc20d_74cd_d4f2_33a2),
+        ("chorus", 48_000, 0x6db6_3cc3_bda9_e6a0),
     ];
     let list = |all: &[(&str, u32, u64)]| {
         let lines = all.iter().map(|(n, r, h)| format!("{n} {r}: {h:#018x}\n"));

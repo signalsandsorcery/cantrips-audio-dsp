@@ -27,6 +27,10 @@
 - `cantrips::delay`: `StereoDelay::set_ping_pong` sends the repeats from side
   to side. It is off unless asked for, and the delay then gives the bits it
   gave before.
+- `cantrips::chorus`: `Chorus`, a stereo chorus with rate, depth, width and
+  mix. Two copies of each side move in opposite directions about 12 and 17
+  ms, read between the frames of a `DelayLine`. Its settings glide. It is
+  new, and nobody has judged it by ear.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.

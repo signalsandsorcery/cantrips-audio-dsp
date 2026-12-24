@@ -7,7 +7,7 @@
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
+**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -204,6 +204,39 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **The decay time is real.** Low tones fall by 60 dB in `decay_ms`, at any sample rate. `damping` lets high tones go sooner.
 - **A longer decay is not louder.** Without damping, steady noise comes back as strong as it went in.
 - **Settings glide,** so they can change while it sounds. All memory is asked for in `new`.
+
+## Make one sound seem several
+
+**New:** the chorus has not been judged by ear yet, and may still change.
+
+```rust
+use cantrips::chorus::{Chorus, ChorusConfig};
+use std::error::Error;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    // One second of a 220 Hz tone on both sides.
+    let tone = |n: usize| (n as f32 * 220.0 / 48_000.0 * std::f32::consts::TAU).sin() * 0.5;
+    let mut left: Vec<f32> = (0..48_000).map(tone).collect();
+    let mut right = left.clone();
+
+    let config = ChorusConfig { rate_hz: 0.8, depth: 0.5, width: 1.0, mix: 0.5 };
+    let mut chorus = Chorus::new(48_000, config)?;
+    chorus.process(&mut left, &mut right)?;
+
+    let apart = left.iter().zip(&right).fold(0.0_f32, |most, (l, r)| most.max((l - r).abs()));
+    println!("the two sides now differ by up to {apart:.3}");
+    Ok(())
+}
+```
+
+- **Two copies of each side** are read 12 and 17 ms behind the sound. A slow sine moves them up to 4 ms, in opposite
+  directions, so one is a little sharp while the other is a little flat.
+- **`width`** lets the right side move up to a quarter of a cycle ahead of the left.
+- **The sound itself is not delayed,** and a tone comes out no louder than it went in.
+- **Settings glide,** so they can change while it sounds. All memory is asked for in `new`.
+
+`cantrips::delay::DelayLine` is the part underneath: a delay line that can be read between two frames, for your own
+flanger or vibrato.
 
 ## Analyse a recording
 
