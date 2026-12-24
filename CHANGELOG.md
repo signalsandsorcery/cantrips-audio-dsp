@@ -28,6 +28,17 @@
   taken away to make room for a new one, so that an app can say that more
   keys are played than there are voices.
 
+### Changed
+
+- `cantrips-synth`: `Instrument::new` gives a `Result` and refuses a sample
+  rate that is not within 8,000 to 192,000 Hz with `InstrumentError`. It
+  brought such a rate into range before, and the instrument was then out of
+  tune with nothing to say why. Add a `?` where you make the instrument.
+  The parts of a voice (`Oscillator`, `Filter`, `Envelope`, `Lfo`, `Glide`)
+  still cannot fail: they trust the rate, which the instrument has checked.
+  The crate text of `cantrips` says who checks a sample rate and who trusts
+  it.
+
 ### Documentation
 
 - `cantrips::clip::Clip` says that a fade is at the clip's end, not at the

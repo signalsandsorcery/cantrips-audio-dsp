@@ -85,7 +85,11 @@ pub struct Lfo {
 }
 
 impl Lfo {
-    /// An LFO at the start of its cycle. `rate` is the sample rate in Hz, brought into 8 000 to 192 000.
+    /// An LFO at the start of its cycle. `rate` is the sample rate in Hz.
+    ///
+    /// It cannot fail. A rate that is not within 8 000 to 192 000 is brought into that range, and the speed is
+    /// then not the one asked for: check the rate where it comes in, as every effect and the synth kit's
+    /// instrument do.
     #[must_use]
     pub fn new(rate: u32, shape: LfoShape) -> Self {
         Self {

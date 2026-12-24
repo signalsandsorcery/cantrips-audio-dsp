@@ -20,6 +20,10 @@
 //! - every control of your table ([`Param`]) moves smoothly to a new value;
 //! - a limiter is always last.
 //!
+//! The instrument checks the sample rate, once: it refuses one that is not within 8 000 to 192 000 Hz. The parts
+//! trust the rate they are given and cannot fail, so a voice is made of them without a check on every part. Used
+//! alone with a rate out of range, a part brings it into range and is then out of tune.
+//!
 //! Nothing allocates, locks or waits after `new`. The output does not depend on the block size. A value from
 //! outside that is not a number is ignored or becomes silence.
 #![deny(unsafe_code)]
@@ -38,13 +42,14 @@ pub use cantrips::lfo::{Lfo, LfoShape};
 pub use cantrips::sampler::NoteId;
 pub use envelope::Envelope;
 pub use glide::Glide;
-pub use instrument::{Instrument, Mode, Playing, Voice};
+pub use instrument::{Instrument, InstrumentError, Mode, Playing, Voice};
 pub use noise::Noise;
 pub use oscillator::{Oscillator, Shape};
 pub use param::{Curve, Param, Params, Unit};
 pub use pitch::{hz, ratio};
 
-/// The lowest and the highest sample rate a part accepts. Other rates are brought into this range.
+/// The lowest and the highest sample rate. [`Instrument`] refuses others. The parts trust the rate they are given
+/// and bring another into this range, so that they cannot fail.
 pub(crate) const RATES: (u32, u32) = (8_000, 192_000);
 
 /// The sample rate a part works at, as a number to calculate with.

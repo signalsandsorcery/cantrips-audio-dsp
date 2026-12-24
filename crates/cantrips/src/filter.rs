@@ -89,8 +89,11 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// A low pass at 1 000 Hz without a resonance peak. `rate` is the sample rate in Hz, brought into 8 000 to
-    /// 192 000.
+    /// A low pass at 1 000 Hz without a resonance peak. `rate` is the sample rate in Hz.
+    ///
+    /// It cannot fail. A rate that is not within 8 000 to 192 000 is brought into that range, and the cutoff is
+    /// then not where it was set: check the rate where it comes in, as every effect and the synth kit's
+    /// instrument do.
     #[must_use]
     pub fn new(rate: u32) -> Self {
         let mut filter = Self {

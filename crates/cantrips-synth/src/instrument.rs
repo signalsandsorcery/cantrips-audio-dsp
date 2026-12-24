@@ -11,6 +11,9 @@
 //! - **A limiter** is last. Whatever a voice does, no sample leaves above the ceiling. An app that adds several
 //!   instruments up and limits their sum makes each of them [`without_limiter`](Instrument::without_limiter).
 
+use std::error::Error;
+use std::fmt;
+
 use cantrips::limiter::{Limiter, LimiterConfig};
 use cantrips::sampler::NoteId;
 
@@ -170,21 +173,47 @@ pub struct Instrument<V> {
     taken_away: u64,
 }
 
+/// What can go wrong when making an [`Instrument`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InstrumentError {
+    /// The sample rate is not within 8000 to 192000 Hz.
+    SampleRate(u32),
+}
+
+impl fmt::Display for InstrumentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SampleRate(rate) => {
+                write!(f, "sample rate {rate} Hz is not within 8000 to 192000 Hz")
+            }
+        }
+    }
+}
+
+impl Error for InstrumentError {}
+
 impl<V: Voice> Instrument<V> {
     /// An instrument for `voices` notes at once, from 1 to 16.
     ///
-    /// - `rate` is the sample rate in Hz, brought into 8 000 to 192 000.
+    /// - `rate` is the sample rate in Hz, from 8 000 to 192 000. The instrument checks it, once for all its
+    ///   parts: the parts of a voice trust the rate they are given, so give them this one.
     /// - `table` lists the controls. A voice finds control `n` at `controls[n]`.
     /// - `make` is called once for each voice object, with its number from 0: use the number as the seed of a
     ///   voice's [`Noise`](crate::Noise), so that voices differ and every run is the same.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// [`InstrumentError::SampleRate`] for a rate out of that range. No voice is made then.
     pub fn new(
         rate: u32,
         table: &[Param],
         voices: usize,
         mut make: impl FnMut(usize) -> V,
-    ) -> Self {
-        let rate = rate.clamp(RATES.0, RATES.1);
+    ) -> Result<Self, InstrumentError> {
+        if !(RATES.0..=RATES.1).contains(&rate) {
+            return Err(InstrumentError::SampleRate(rate));
+        }
         let notes = voices.clamp(1, MOST_NOTES);
         let silent = Playing {
             key: 60.0,
@@ -201,7 +230,7 @@ impl<V: Voice> Instrument<V> {
                 order: 0,
             })
             .collect();
-        Self {
+        Ok(Self {
             rate,
             params: Params::new(rate, table),
             controls: vec![0.0; CHUNK * table.len()].into(),
@@ -222,7 +251,7 @@ impl<V: Voice> Instrument<V> {
             order: 0,
             faults: 0,
             taken_away: 0,
-        }
+        })
     }
 
     /// The same instrument without its limiter. It is for an app that adds several instruments up and has one
@@ -233,7 +262,7 @@ impl<V: Voice> Instrument<V> {
     /// [`set_ceiling_db`](Self::set_ceiling_db) does nothing. Sound that the limiter would have let pass is the
     /// same, bit for bit. A value that is not a number still never leaves: see [`faults`](Self::faults).
     ///
-    /// Call it where the instrument is made, as in `Instrument::new(..).without_limiter()`. It frees the
+    /// Call it where the instrument is made, as in `Instrument::new(..)?.without_limiter()`. It frees the
     /// limiter's memory, so it is not for the audio thread.
     #[must_use]
     pub fn without_limiter(mut self) -> Self {
