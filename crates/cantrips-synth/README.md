@@ -106,7 +106,8 @@ A setter that gets the values it already has returns after a comparison, so a vo
   fade while its successor already sounds. The most is 16 notes.
 - **Taking a voice away.** When every voice is in use, the note with the lowest `level()` among those whose key
   is up goes. If all keys are down, the oldest goes. It fades for 5 ms. Then the frame calls `reset` on the
-  voice, so that its next note begins from silence.
+  voice, so that its next note begins from silence. `taken_away()` counts these notes: while it grows, more keys
+  are played at once than there are voices.
 - **Exact frames.** `note_on(id, key, velocity, frame)` and `note_off(id, frame)` name a frame of the next
   `process` call. `set_at(control, value, frame)` does the same for a control, so a tune can turn a knob exactly
   on a beat. Up to 256 notes and control changes can wait; one more is refused with `false`.
@@ -115,7 +116,9 @@ A setter that gets the values it already has returns after a comparison, so a vo
   the keys still held (it remembers 8).
 - **Controls.** `set(control, value)` or `set_position(control, 0.0..=1.0)`. The voice sees every control move to
   its new value in 20 ms, in a straight line. Before the first sample a value holds at once.
-- **A limiter is last**, with its ceiling at -3 dBFS. Sound under the ceiling passes bit for bit.
+- **A limiter is last**, with its ceiling at -3 dBFS. Sound under the ceiling passes bit for bit. If your app adds
+  several instruments up and limits the sum, make each with `Instrument::new(..).without_limiter()`: it sounds the
+  same, bit for bit, where the limiter had nothing to do, and nothing holds it down where it had.
 - **Bad numbers.** A voice that gives a value that is not a number is silenced alone, and `faults()` counts it.
 
 The output does not depend on the block size, and nothing allocates, locks or asks the system for anything in
@@ -185,7 +188,8 @@ range changes the sound by at most 2 % of its level per sample. A voice that was
 sample for sample like a new instrument.
 
 **The limiter.** In six runs of random sounds played at random and as loud as the controls allow, no sample is
-above the ceiling.
+above the ceiling. A chord of six notes sounds the same with and without the limiter, bit for bit, while it stays
+under the ceiling; twice as loud, the one without is the quiet one times two, far above the ceiling.
 
 ## Memory and cost
 

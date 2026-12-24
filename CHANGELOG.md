@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
+  several instruments up and limits the sum. Such an instrument sounds the
+  same, bit for bit, where the limiter had nothing to do.
+- `cantrips-synth`: `Instrument::taken_away`, the count of notes that were
+  taken away to make room for a new one, so that an app can say that more
+  keys are played than there are voices.
+
 ## 0.6.0 (2026-12-24)
 
 ### Added
