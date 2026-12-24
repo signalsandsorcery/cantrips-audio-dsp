@@ -13,6 +13,8 @@ use cantrips::clip::{Clip, Fade};
 use cantrips::compressor::{Compressor, CompressorConfig, CurveMode, DetectorMode};
 use cantrips::drive::{Drive, DriveConfig};
 use cantrips::eq::Equalizer;
+use cantrips::filter::{Filter, FilterMode};
+use cantrips::lfo::{Lfo, LfoShape};
 use cantrips::limiter::{Limiter, LimiterConfig};
 use cantrips::reverb::{Reverb, ReverbConfig};
 
@@ -139,6 +141,29 @@ fn limiter(rate: u32) -> u64 {
     })
 }
 
+/// The filter with its cutoff moved by the slow wave at every sample: the two parts in one, in every shape and kind.
+fn swept_filter(rate: u32) -> u64 {
+    let mut filters = [Filter::new(rate), Filter::new(rate)];
+    let mut lfo = Lfo::new(rate, LfoShape::Sine);
+    played(|block, left, right| {
+        match block {
+            20 => lfo.set_shape(LfoShape::Triangle),
+            40 => {
+                lfo.set_shape(LfoShape::Square);
+                filters[0].set_mode(FilterMode::Band);
+            }
+            60 => filters[1].set_blend(1.5),
+            _ => {}
+        }
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let cutoff = 1_000.0 * (1.0 + 0.9 * lfo.tick(3.0 + block as f32));
+            filters[0].set(cutoff, 4.0);
+            filters[1].set(2.0 * cutoff, 0.8);
+            (*l, *r) = (filters[0].tick(*l), filters[1].tick(*r));
+        }
+    })
+}
+
 /// A clip has no sample rate.
 fn clip() -> u64 {
     let source = sound();
@@ -166,12 +191,13 @@ type Effect = fn(u32) -> u64;
 #[test]
 fn every_effect_gives_the_recorded_bits() {
     let mut found = vec![("clip", 0, clip())];
-    let effects: [(&str, Effect); 5] = [
+    let effects: [(&str, Effect); 6] = [
         ("drive", drive),
         ("reverb", reverb),
         ("equalizer", equalizer),
         ("compressor", compressor),
         ("limiter", limiter),
+        ("swept filter", swept_filter),
     ];
     for (name, effect) in effects {
         found.extend([44_100, 48_000].map(|rate| (name, rate, effect(rate))));
@@ -188,6 +214,8 @@ fn every_effect_gives_the_recorded_bits() {
         ("compressor", 48_000, 0x5095_5bcf_677f_e14c),
         ("limiter", 44_100, 0xf46b_34d5_42da_fc39),
         ("limiter", 48_000, 0x3d3a_5ec5_9903_3e0c),
+        ("swept filter", 44_100, 0xeb89_d924_7447_ef68),
+        ("swept filter", 48_000, 0x050e_7b10_76b2_5959),
     ];
     let list = |all: &[(&str, u32, u64)]| {
         let lines = all.iter().map(|(n, r, h)| format!("{n} {r}: {h:#018x}\n"));

@@ -18,6 +18,9 @@
   The kit hands both on under the names they had, `cantrips_synth::Filter`
   and `cantrips_synth::Lfo`, and their samples are the same bits. The kit
   therefore needs a `cantrips` later than 0.6.0.
+- `cantrips::lfo`: `LfoShape::at` gives the wave at any place of its cycle,
+  and `Lfo::phase` says where the LFO is. With both, two things move alike
+  with one ahead of the other, as the two sides of a tremolo do.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.
