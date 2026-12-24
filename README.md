@@ -537,6 +537,9 @@ of one core at 48 kHz. From `cargo test --release -p cantrips --test sampler_spe
 With [Node](https://nodejs.org) and Chrome, `node tools/web-test.mjs --lib --tests --features portable-math` runs the web
 tests.
 
+`node tools/rack-cost.mjs` measures what the rack and its effects cost as wasm: the time of a block of 128 frames, in
+Node, with no browser. It prints the commit it was built from.
+
 By default, macOS, Linux and Windows use the system's maths library. The `portable-math` feature uses the `libm` crate
 instead, so every platform can give the same bits. Other platforms always use it.
 
