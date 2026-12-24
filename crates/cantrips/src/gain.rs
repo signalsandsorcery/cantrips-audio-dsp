@@ -159,7 +159,7 @@ const NEGLIGIBLE: f64 = 1e-12;
 /// (`start` to `rest`, a parabola) while a smoothstep crossfades from it to
 /// the target. Value and slope are continuous, and nothing overshoots.
 #[derive(Debug, Clone)]
-struct Glide {
+pub(crate) struct Glide {
     sample_rate: u32,
     time_ms: f32,
     wanted: f32,
@@ -174,7 +174,7 @@ struct Glide {
 }
 
 impl Glide {
-    fn new(sample_rate: u32, time_ms: f32, value: f32) -> Self {
+    pub(crate) fn new(sample_rate: u32, time_ms: f32, value: f32) -> Self {
         let mut glide = Self {
             sample_rate,
             time_ms: DEFAULT_GLIDE_MS,
@@ -196,12 +196,17 @@ impl Glide {
         self.time_ms = setting(time_ms, self.time_ms, 0.0, MAX_GLIDE_MS);
     }
 
-    fn set(&mut self, value: f32) {
+    pub(crate) fn set(&mut self, value: f32) {
         let negligible = f64::from(value).abs() < NEGLIGIBLE;
         self.wanted = if negligible { 0.0 } else { value };
     }
 
-    fn is_moving(&self) -> bool {
+    /// The value that was asked for last.
+    pub(crate) fn wanted(&self) -> f32 {
+        self.wanted
+    }
+
+    pub(crate) fn is_moving(&self) -> bool {
         self.remaining > 0 || (self.started && self.wanted != self.target)
     }
 
@@ -279,8 +284,8 @@ impl Glide {
 
     /// Writes the next moving values: up to `frames`, a chunk, or the end of
     /// the glide, whichever comes first.
-    fn fill<'a>(&mut self, buffer: &'a mut [f32; CHUNK], frames: usize) -> &'a [f32] {
-        let count = frames.min(CHUNK).min(self.remaining as usize);
+    fn fill<'a, const N: usize>(&mut self, buffer: &'a mut [f32; N], frames: usize) -> &'a [f32] {
+        let count = frames.min(N).min(self.remaining as usize);
         let values = &mut buffer[..count];
         let first = self.remaining - 1;
         let length = self.length as f32;
@@ -301,6 +306,18 @@ impl Glide {
         }
         self.remaining -= count as i32;
         values
+    }
+}
+
+impl Glide {
+    /// The value for one more frame, for a processor that works sample by
+    /// sample.
+    pub(crate) fn step(&mut self) -> f32 {
+        self.begin();
+        if self.remaining == 0 {
+            return self.target;
+        }
+        self.fill(&mut [0.0; 1], 1)[0]
     }
 }
 
