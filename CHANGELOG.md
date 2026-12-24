@@ -21,6 +21,9 @@
 - `cantrips::lfo`: `LfoShape::at` gives the wave at any place of its cycle,
   and `Lfo::phase` says where the LFO is. With both, two things move alike
   with one ahead of the other, as the two sides of a tremolo do.
+- `cantrips::delay`: `DelayLine`, a delay line that can be read between two
+  frames, for delays that move, as in a chorus. It lays a curve through the
+  four frames around the place asked for.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.

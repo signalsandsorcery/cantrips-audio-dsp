@@ -1,4 +1,24 @@
-//! Zero-allocation stereo send delay with feedback and one-pole damping (`#![deny(unsafe_code)]`).
+//! Delays: [`StereoDelay`], an echo with feedback and damping, and [`DelayLine`], the plain line that can be read
+//! between two frames, for delays that move. Neither allocates while it plays.
+//!
+//! # Reading between two frames
+//!
+//! A delay that moves smoothly, as in a chorus, is seldom a whole number of frames. [`DelayLine::read`] then works out
+//! the value between the frames from the four around it: it lays the one curve of third degree through them, which is
+//! Lagrange interpolation of order 3. The weights of the four frames are those of J. O. Smith, "Physical Audio Signal
+//! Processing", "Explicit Lagrange Coefficient Formulas"
+//! (<https://ccrma.stanford.edu/~jos/pasp/Explicit_Lagrange_Coefficient_Formulas.html>), where `d` counts from the first
+//! of the four:
+//!
+//! ```text
+//! h0 = -(d-1)(d-2)(d-3)/6      h1 =  d(d-2)(d-3)/2
+//! h2 = -d(d-1)(d-3)/2          h3 =  d(d-1)(d-2)/6
+//! ```
+//!
+//! The same page says that the place asked for should lie between the middle two of the frames. So for a delay of one
+//! frame or more the four are chosen with `d` from 1 to 2. On a whole frame the weights are 0, 1, 0, 0 and the answer is
+//! exactly that frame. Straight lines between two frames would be cheaper, but they dull the top of the sound, and by an
+//! amount that changes as the delay moves.
 
 use crate::gain::{DEFAULT_GLIDE_MS, Glide};
 
@@ -180,6 +200,120 @@ impl StereoDelay {
     }
 }
 
+/// A delay line that can be read between two frames, for a delay that moves: chorus, flanger, vibrato.
+///
+/// Each frame, [`push`](Self::push) the newest sample and [`read`](Self::read) as far back as you like. Its memory is
+/// taken once, in [`new`](Self::new).
+///
+/// ```
+/// use cantrips::delay::DelayLine;
+/// let mut line = DelayLine::new(480);
+/// for n in 0..100 {
+///     line.push(n as f32);
+/// }
+/// assert_eq!(line.read(0.0), 99.0); // the newest
+/// assert_eq!(line.read(10.0), 89.0); // ten frames back
+/// assert!((line.read(10.5) - 88.5).abs() < 1e-4); // and between two
+/// ```
+///
+/// For a loop, read first and push the sum: the newest sample in the line is then the one of the frame before, so the
+/// loop is one frame longer than what `read` was asked for.
+#[derive(Clone, Debug)]
+pub struct DelayLine {
+    samples: Vec<f32>,
+    /// Where the newest sample is.
+    newest: usize,
+    longest: usize,
+}
+
+impl DelayLine {
+    /// A silent line that can be read up to `longest` frames back (1 at least).
+    #[must_use]
+    pub fn new(longest: usize) -> Self {
+        let longest = longest.max(1);
+        Self {
+            // Two more than the longest delay: the curve through four frames reaches that far.
+            samples: vec![0.0; longest + 3],
+            newest: 0,
+            longest,
+        }
+    }
+
+    /// The longest delay it can be read at, in frames.
+    #[must_use]
+    pub fn longest(&self) -> usize {
+        self.longest
+    }
+
+    /// Takes the next sample. One that is not a number counts as silence.
+    #[inline]
+    pub fn push(&mut self, sample: f32) {
+        self.newest += 1;
+        if self.newest == self.samples.len() {
+            self.newest = 0;
+        }
+        self.samples[self.newest] = if sample.is_finite() { sample } else { 0.0 };
+    }
+
+    /// The sample of a whole number of frames ago: 0 is the newest. More than the longest counts as the longest.
+    #[inline]
+    #[must_use]
+    pub fn at(&self, frames: usize) -> f32 {
+        self.back(frames.min(self.longest))
+    }
+
+    /// The sound `frames` ago, which need not be a whole number: 0 is the newest sample. Less than 0, or not a number,
+    /// counts as 0, and more than the longest as the longest.
+    ///
+    /// A whole number gives exactly that sample. Below one frame the four frames cannot lie around the place asked
+    /// for, and the top of the sound is met less exactly there.
+    ///
+    /// The place between two frames is as exact as an `f32` holds it: to a thousandth of a frame up to 8,000 frames,
+    /// and coarser beyond.
+    #[inline]
+    #[must_use]
+    pub fn read(&self, frames: f32) -> f32 {
+        // A comparison with something that is not a number is false.
+        let frames = if frames >= 0.0 {
+            frames.min(self.longest as f32)
+        } else {
+            0.0
+        };
+        let whole = (frames as usize).min(self.longest);
+        // The first of the four frames, and how far behind it the place lies: 1 to 2 from one frame on.
+        let first = whole.saturating_sub(1);
+        let d = frames - first as f32;
+        let (a, b, c) = (d - 1.0, d - 2.0, d - 3.0);
+        let h = [
+            -(a * b * c) / 6.0,
+            d * b * c / 2.0,
+            -(d * a * c) / 2.0,
+            d * a * b / 6.0,
+        ];
+        h[0] * self.back(first)
+            + h[1] * self.back(first + 1)
+            + h[2] * self.back(first + 2)
+            + h[3] * self.back(first + 3)
+    }
+
+    /// Makes it silent.
+    pub fn reset(&mut self) {
+        self.samples.fill(0.0);
+        self.newest = 0;
+    }
+
+    /// The sample `frames` ago, which is less than the line's length.
+    #[inline]
+    fn back(&self, frames: usize) -> f32 {
+        let at = if self.newest >= frames {
+            self.newest - frames
+        } else {
+            self.newest + self.samples.len() - frames
+        };
+        self.samples[at]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,5 +489,128 @@ mod tests {
         d.reset();
         d.process_sample(0.0, 0.0);
         assert_eq!((d.feedback, d.damping, d.mix), (0.4, 0.4, 0.4));
+    }
+
+    // ───────────── the line that is read between frames ─────────────
+
+    /// Noise between -1 and 1, made with whole numbers.
+    fn noise(seed: &mut u64) -> f32 {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (*seed >> 40) as f32 / 8_388_608.0 - 1.0
+    }
+
+    #[test]
+    fn a_whole_number_of_frames_gives_that_sample_bit_for_bit() {
+        let mut line = DelayLine::new(50);
+        assert_eq!(line.longest(), 50);
+        let mut seed = 9;
+        let mut all = Vec::new();
+        // More than twice round the line.
+        for _ in 0..130 {
+            all.push(noise(&mut seed));
+            line.push(*all.last().unwrap());
+            for back in 0..all.len().min(51) {
+                let was = all[all.len() - 1 - back];
+                assert_eq!(line.at(back).to_bits(), was.to_bits());
+                assert_eq!(
+                    line.read(back as f32).to_bits(),
+                    was.to_bits(),
+                    "{back} back"
+                );
+            }
+        }
+    }
+
+    /// The largest error of a 1 kHz tone at 48 kHz read `back(n)` frames back at frame n, against the tone itself.
+    fn error(longest: usize, back: impl Fn(usize) -> f32) -> f32 {
+        let tone = |at: f64| (at * 1_000.0 / 48_000.0 * core::f64::consts::TAU).sin();
+        let mut line = DelayLine::new(longest);
+        let mut worst = 0.0f32;
+        for n in 0..4_000 {
+            line.push(tone(n as f64) as f32);
+            if n > longest + 3 {
+                let frames = back(n);
+                let wanted = tone(n as f64 - f64::from(frames)) as f32;
+                worst = worst.max((line.read(frames) - wanted).abs());
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn between_two_frames_a_tone_is_met() {
+        // Straight lines between the frames would miss this tone by 0.002. The curve through four frames that lie
+        // around the place misses it by 0.000007 at the most, half way between two frames.
+        for frames in [1.5f32, 7.25, 100.5, 299.99, 1.001] {
+            let worst = error(300, |_| frames);
+            println!("{frames} frames back: off by {worst:.7}");
+            assert!(worst < 9e-6, "{frames}: {worst}");
+        }
+        // Below one frame the four frames lie to one side, and it is less exact: 0.000012.
+        for frames in [0.25f32, 0.5, 0.99] {
+            let worst = error(300, |_| frames);
+            println!("{frames} frames back: off by {worst:.7}");
+            assert!(worst < 2e-5, "{frames}: {worst}");
+        }
+        assert!(error(300, |_| 0.5) > 9e-6, "to one side it is less exact");
+    }
+
+    #[test]
+    fn a_delay_that_moves_meets_the_tone_all_the_way() {
+        // From 10 to 90 frames and back, a hundredth of a frame at a time.
+        let sweep = |n: usize| {
+            let at = (n % 16_000) as f32 * 0.01;
+            10.0 + if at < 80.0 { at } else { 160.0 - at }
+        };
+        let worst = error(100, sweep);
+        println!("moving: off by {worst:.7}");
+        assert!(worst < 9e-6, "{worst}");
+    }
+
+    #[test]
+    fn a_straight_line_is_met_between_its_frames() {
+        let mut line = DelayLine::new(64);
+        for n in 0..200 {
+            line.push(n as f32 * 0.001);
+        }
+        for frames in [0.3f32, 1.0, 1.7, 20.25, 63.9, 64.0] {
+            let wanted = (199.0 - frames) * 0.001;
+            assert!((line.read(frames) - wanted).abs() < 1e-6, "{frames}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_is_the_nearest_that_can_and_nothing_grows() {
+        let mut line = DelayLine::new(8);
+        let room = line.samples.capacity();
+        for sample in [0.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.25] {
+            line.push(sample);
+        }
+        // What was not a number is silence.
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|back| line.at(back)),
+            [0.25, 0.0, 0.0, 0.0, 0.5]
+        );
+        for frames in [f32::NAN, -3.0, f32::NEG_INFINITY, -0.0] {
+            assert_eq!(line.read(frames), 0.25, "{frames} is the newest");
+        }
+        for _ in 0..20 {
+            line.push(1.0);
+        }
+        line.push(0.75);
+        for _ in 0..8 {
+            line.push(1.0);
+        }
+        assert_eq!(line.at(8), 0.75);
+        assert_eq!(line.at(usize::MAX), 0.75);
+        for frames in [8.0, 9.0, 1e9, f32::INFINITY] {
+            assert_eq!(line.read(frames), 0.75, "{frames} is the longest");
+        }
+        assert_eq!(DelayLine::new(0).longest(), 1);
+        line.reset();
+        assert_eq!(line.read(3.5), 0.0);
+        assert_eq!(line.samples.capacity(), room);
     }
 }
