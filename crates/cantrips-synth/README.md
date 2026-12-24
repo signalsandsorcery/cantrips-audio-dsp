@@ -9,7 +9,7 @@ does that part. You write the part that is fun: what one note sounds like.
 Part of [Cantrips](../../README.md), the audio processors of [Signals & Sorcery](https://signalsandsorcery.com/).
 It depends on `cantrips` and on nothing else.
 
-**Status** · New (0.1.0). Not on crates.io yet. Until 1.0 a release may change the interface.
+**Status** · New (0.1.0). Until 1.0 a release may change the interface.
 
 ## A whole synth
 

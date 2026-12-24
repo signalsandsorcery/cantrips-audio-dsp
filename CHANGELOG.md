@@ -11,7 +11,7 @@
   `Voice` into an instrument: up to 16 notes, a 5 ms fade when a voice is
   taken away, notes and control changes on exact frames, one-voice playing
   with glide, a table of smoothed controls and a limiter at the end. It
-  depends on `cantrips` only. See `crates/cantrips-synth/README.md`. It is not on crates.io yet.
+  depends on `cantrips` only. See `crates/cantrips-synth/README.md`.
 - A test that pins the output of `cantrips::synth`, which is unchanged.
 - `cantrips::eq`: an equaliser of 1 to 8 bands whose settings glide.
 - `cantrips::drive`: `Drive`, the rounded clipping of a guitar pedal, with
