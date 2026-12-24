@@ -1,6 +1,6 @@
 //! A fixed set of voices, addressed by note id and mixed into one stereo pair.
 
-use super::note::{Note, SamplerConfig};
+use super::note::{Loop, Note, SamplerConfig};
 use super::outcome::{Allocation, NoteId, NoteOn, Rejected, SamplerError};
 use super::player::prepare;
 use super::source::Source;
@@ -176,6 +176,46 @@ impl<S: Source> Pool<S> {
             }
             None => false,
         }
+    }
+
+    /// Changes the loop of note `id` while it sounds, as
+    /// [`Voice::set_loop`] does. Notes started later have their own.
+    ///
+    /// Returns `false` if `id` is not pending or sounding.
+    ///
+    /// ```
+    /// use cantrips::sampler::{CrossfadeShape, Loop, LoopMode, Note, NoteId, Pool, SamplerConfig};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let sound = vec![0.5f32; 48_000];
+    /// let mut pool = Pool::new(48_000, 8, SamplerConfig::DEFAULT);
+    /// let _ = pool.note_on(NoteId(1), &sound[..], &Note::DEFAULT, 0).map_err(|r| r.error)?;
+    /// let looping = Loop {
+    ///     start: 1_000,
+    ///     end: 3_000,
+    ///     crossfade: 0,
+    ///     shape: CrossfadeShape::EqualGain,
+    ///     mode: LoopMode::Always,
+    /// };
+    /// assert!(pool.set_loop(NoteId(1), Some(looping)));
+    /// let (mut left, mut right) = (vec![0.0; 3_500], vec![0.0; 3_500]);
+    /// pool.process(&mut [&mut left[..], &mut right[..]])?;
+    /// assert_eq!(pool.position(NoteId(1)), Some(1_500.0));
+    /// # Ok(()) }
+    /// ```
+    pub fn set_loop(&mut self, id: NoteId, looping: Option<Loop>) -> bool {
+        match self.find(id) {
+            Some(k) => {
+                self.voices[k].set_loop(looping);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Where in its sound note `id` is, as [`Voice::position`] says it.
+    /// `None` if `id` is not pending or sounding.
+    pub fn position(&self, id: NoteId) -> Option<f64> {
+        self.find(id).and_then(|k| self.voices[k].position())
     }
 
     /// Releases every held note at the start of the next block. One-shots
