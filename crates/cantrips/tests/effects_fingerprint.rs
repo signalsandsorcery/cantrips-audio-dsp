@@ -9,12 +9,16 @@
 #![cfg(feature = "portable-math")]
 
 use cantrips::biquad::{BiquadConfig, BiquadMode};
+use cantrips::chorus::{Chorus, ChorusConfig};
 use cantrips::clip::{Clip, Fade};
 use cantrips::compressor::{Compressor, CompressorConfig, CurveMode, DetectorMode};
 use cantrips::drive::{Drive, DriveConfig};
 use cantrips::eq::Equalizer;
+use cantrips::filter::{Filter, FilterMode};
+use cantrips::lfo::{Lfo, LfoShape};
 use cantrips::limiter::{Limiter, LimiterConfig};
 use cantrips::reverb::{Reverb, ReverbConfig};
+use cantrips::tremolo::{Tremolo, TremoloConfig};
 
 const FRAMES: usize = 40_000;
 const BLOCKS: [usize; 5] = [128, 1, 64, 1_531, 700];
@@ -139,6 +143,64 @@ fn limiter(rate: u32) -> u64 {
     })
 }
 
+fn chorus(rate: u32) -> u64 {
+    let mut chorus = Chorus::new(rate, ChorusConfig::DEFAULT).unwrap();
+    played(|block, left, right| {
+        if block == 30 {
+            chorus.set_config(ChorusConfig {
+                rate_hz: 4.3,
+                depth: 0.9,
+                width: 0.4,
+                mix: 0.8,
+            });
+        }
+        chorus.process(left, right).unwrap();
+    })
+}
+
+fn tremolo(rate: u32) -> u64 {
+    let mut tremolo = Tremolo::new(rate, TremoloConfig::DEFAULT).unwrap();
+    played(|block, left, right| {
+        let shape = match block {
+            20 => LfoShape::Triangle,
+            40 => LfoShape::Square,
+            _ => tremolo.config().shape,
+        };
+        if block.is_multiple_of(20) {
+            tremolo.set_config(TremoloConfig {
+                rate_hz: 3.0 + block as f32 / 4.0,
+                depth: 0.9,
+                shape,
+                pan: 0.6,
+            });
+        }
+        tremolo.process(left, right).unwrap();
+    })
+}
+
+/// The filter with its cutoff moved by the slow wave at every sample: the two parts in one, in every shape and kind.
+fn swept_filter(rate: u32) -> u64 {
+    let mut filters = [Filter::new(rate), Filter::new(rate)];
+    let mut lfo = Lfo::new(rate, LfoShape::Sine);
+    played(|block, left, right| {
+        match block {
+            20 => lfo.set_shape(LfoShape::Triangle),
+            40 => {
+                lfo.set_shape(LfoShape::Square);
+                filters[0].set_mode(FilterMode::Band);
+            }
+            60 => filters[1].set_blend(1.5),
+            _ => {}
+        }
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let cutoff = 1_000.0 * (1.0 + 0.9 * lfo.tick(3.0 + block as f32));
+            filters[0].set(cutoff, 4.0);
+            filters[1].set(2.0 * cutoff, 0.8);
+            (*l, *r) = (filters[0].tick(*l), filters[1].tick(*r));
+        }
+    })
+}
+
 /// A clip has no sample rate.
 fn clip() -> u64 {
     let source = sound();
@@ -166,12 +228,15 @@ type Effect = fn(u32) -> u64;
 #[test]
 fn every_effect_gives_the_recorded_bits() {
     let mut found = vec![("clip", 0, clip())];
-    let effects: [(&str, Effect); 5] = [
+    let effects: [(&str, Effect); 8] = [
         ("drive", drive),
         ("reverb", reverb),
         ("equalizer", equalizer),
         ("compressor", compressor),
         ("limiter", limiter),
+        ("swept filter", swept_filter),
+        ("chorus", chorus),
+        ("tremolo", tremolo),
     ];
     for (name, effect) in effects {
         found.extend([44_100, 48_000].map(|rate| (name, rate, effect(rate))));
@@ -188,6 +253,12 @@ fn every_effect_gives_the_recorded_bits() {
         ("compressor", 48_000, 0x5095_5bcf_677f_e14c),
         ("limiter", 44_100, 0xf46b_34d5_42da_fc39),
         ("limiter", 48_000, 0x3d3a_5ec5_9903_3e0c),
+        ("swept filter", 44_100, 0xeb89_d924_7447_ef68),
+        ("swept filter", 48_000, 0x050e_7b10_76b2_5959),
+        ("chorus", 44_100, 0xc20d_74cd_d4f2_33a2),
+        ("chorus", 48_000, 0x6db6_3cc3_bda9_e6a0),
+        ("tremolo", 44_100, 0x587f_9a33_2896_d359),
+        ("tremolo", 48_000, 0x6305_0cb9_4986_af38),
     ];
     let list = |all: &[(&str, u32, u64)]| {
         let lines = all.iter().map(|(n, r, h)| format!("{n} {r}: {h:#018x}\n"));

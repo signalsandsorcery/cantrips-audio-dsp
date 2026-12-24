@@ -35,7 +35,7 @@
 
 use core::f32::consts::PI;
 
-use cantrips::math::{cosf, sinf};
+use crate::math::{cosf, sinf};
 
 use crate::rate_in_range;
 
@@ -63,11 +63,10 @@ const TINY: f32 = 1e-20;
 /// A filter with cutoff and resonance.
 ///
 /// ```
-/// use cantrips_synth::{Filter, Oscillator, Shape};
-/// let mut osc = Oscillator::new(48_000, Shape::Saw);
+/// use cantrips::filter::Filter;
 /// let mut filter = Filter::new(48_000);
 /// filter.set(800.0, 4.0);
-/// let sample = filter.tick(osc.tick(110.0));
+/// let sample = filter.tick(0.5);
 /// # assert!(sample.is_finite());
 /// assert!((filter.response(800.0) - 4.0).abs() < 1e-3); // at the cutoff, the resonance is the gain
 /// ```
@@ -90,8 +89,11 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// A low pass at 1 000 Hz without a resonance peak. `rate` is the sample rate in Hz, brought into 8 000 to
-    /// 192 000.
+    /// A low pass at 1 000 Hz without a resonance peak. `rate` is the sample rate in Hz.
+    ///
+    /// It cannot fail. A rate that is not within 8 000 to 192 000 is brought into that range, and the cutoff is
+    /// then not where it was set: check the rate where it comes in, as every effect and the synth kit's
+    /// instrument do.
     #[must_use]
     pub fn new(rate: u32) -> Self {
         let mut filter = Self {
@@ -112,7 +114,7 @@ impl Filter {
     /// Sets the cutoff in Hz and the resonance.
     ///
     /// - `cutoff_hz` is brought into 10 Hz to 0.49 of the sample rate.
-    /// - `resonance` is the gain at the cutoff, as `Q` in `cantrips::biquad`: 0.707 is flat, 10 is a peak of
+    /// - `resonance` is the gain at the cutoff, as `Q` in [`biquad`](crate::biquad): 0.707 is flat, 10 is a peak of
     ///   20 dB. It is brought into 0.1 to 20.
     /// - A value that is not a number keeps the present one.
     ///

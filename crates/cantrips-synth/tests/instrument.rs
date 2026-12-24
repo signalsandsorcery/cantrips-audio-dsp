@@ -3,7 +3,7 @@
 
 mod util;
 
-use cantrips_synth::{Instrument, Mode, NoteId, Param, Playing, Voice};
+use cantrips_synth::{Instrument, InstrumentError, Mode, NoteId, Param, Playing, Voice};
 use util::{
     ATTACK, CUTOFF, Classic, DECAY, KIND, Lcg, NOISE, RELEASE, RESONANCE, SHAPE, SUSTAIN, TABLE,
     VOLUME, WIDTH, classic, fingerprint, max_step, peak, render,
@@ -58,7 +58,7 @@ impl Voice for Probe {
 }
 
 fn probe(voices: usize) -> Instrument<Probe> {
-    Instrument::new(RATE, &[], voices, |_| Probe::default())
+    Instrument::new(RATE, &[], voices, |_| Probe::default()).expect("in range")
 }
 
 #[test]
@@ -627,7 +627,8 @@ fn a_voice_that_gives_a_bad_number_is_silenced_alone() {
             fail_in: (number == 2).then_some(300),
             ..Probe::default()
         }
-    });
+    })
+    .expect("in range");
     synth.note_on(NoteId(1), 60.0, 1.0, 0);
     synth.note_on(NoteId(2), 40.0, 1.0, 0); // the second object: it fails after 300 frames
     let (left, right) = render(&mut synth, 1_000, 128);
@@ -701,14 +702,6 @@ fn rates_and_voices_are_brought_into_range() {
         0.5,
         cantrips_synth::Unit::None,
     )];
-    assert_eq!(
-        Instrument::new(1, &table, 0, |_| Probe::default()).rate(),
-        8_000
-    );
-    assert_eq!(
-        Instrument::new(u32::MAX, &table, 1, |_| Probe::default()).rate(),
-        192_000
-    );
     let mut made = 0;
     let _ = Instrument::new(RATE, &table, 1_000, |number| {
         assert_eq!(number, made);
@@ -716,6 +709,25 @@ fn rates_and_voices_are_brought_into_range() {
         Probe::default()
     });
     assert_eq!(made, 32);
+}
+
+#[test]
+fn a_sample_rate_out_of_range_is_refused_before_a_voice_is_made() {
+    for rate in [0, 1, 7_999, 192_001, u32::MAX] {
+        let mut made = 0;
+        let refused = Instrument::new(rate, &[], 4, |_| {
+            made += 1;
+            Probe::default()
+        });
+        assert_eq!(refused.err(), Some(InstrumentError::SampleRate(rate)));
+        assert_eq!(made, 0, "{rate}");
+    }
+    let said = InstrumentError::SampleRate(7_999).to_string();
+    assert_eq!(said, "sample rate 7999 Hz is not within 8000 to 192000 Hz");
+    for rate in [8_000, 192_000] {
+        let made = Instrument::new(rate, &[], 4, |_| Probe::default());
+        assert_eq!(made.map(|synth| synth.rate()), Ok(rate));
+    }
 }
 
 /// The same notes for an instrument with its limiter and for one without.
@@ -807,7 +819,9 @@ impl Voice for Huge {
 
 #[test]
 fn without_a_limiter_a_sum_that_is_no_number_is_silence_and_is_counted() {
-    let mut synth = Instrument::new(RATE, &[], 4, |_| Huge(false)).without_limiter();
+    let mut synth = Instrument::new(RATE, &[], 4, |_| Huge(false))
+        .expect("in range")
+        .without_limiter();
     // One such voice alone gives numbers, and they pass.
     assert!(synth.note_on(NoteId(1), 60.0, 1.0, 0));
     assert!(synth.note_on(NoteId(2), 64.0, 1.0, 100));

@@ -303,6 +303,7 @@ impl Voice for Classic {
 /// An instrument of [`Classic`] voices.
 pub fn classic(rate: u32, voices: usize) -> Instrument<Classic> {
     Instrument::new(rate, &TABLE, voices, |number| Classic::new(rate, number))
+        .expect("the tests' rates are in range")
 }
 
 /// Renders `frames` frames in blocks of `block`.

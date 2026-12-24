@@ -4,7 +4,8 @@
 //! `cargo run -p cantrips-synth --example step5_voices`
 
 use cantrips_synth::{
-    Envelope, Filter, Instrument, NoteId, Oscillator, Param, Playing, Shape, Unit, Voice,
+    Envelope, Filter, Instrument, InstrumentError, NoteId, Oscillator, Param, Playing, Shape, Unit,
+    Voice,
 };
 
 const CUTOFF: usize = 0; // a control's number is its place in the table
@@ -50,13 +51,14 @@ impl Voice for MyVoice {
     }
 }
 
-pub fn main() {
+pub fn main() -> Result<(), InstrumentError> {
     let rate = 48_000;
+    // The instrument checks the sample rate, so the parts of a voice need not: that is the `?`.
     let mut synth = Instrument::new(rate, &TABLE, 16, |_| MyVoice {
         osc: Oscillator::new(rate, Shape::Triangle),
         filter: Filter::new(rate),
         env: Envelope::new(rate),
-    });
+    })?;
 
     // Sixteen notes, one every 100 frames, each on its exact frame. Then a seventeenth.
     for n in 0..16 {
@@ -96,4 +98,5 @@ pub fn main() {
         synth.sounding()
     );
     assert_eq!(synth.sounding(), 0);
+    Ok(())
 }

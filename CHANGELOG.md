@@ -12,12 +12,47 @@
 - `cantrips::join`: `Join` lets one sound come in for another in the 10 ms
   before a cut, so there is no click and a note on the cut keeps its attack.
   `Stretch` joins its loops with it.
+- `cantrips::filter` and `cantrips::lfo`: the synth kit's state variable
+  filter (`Filter`, `FilterMode`) and its slow wave (`Lfo`, `LfoShape`) are
+  parts of `cantrips` now, so that an effect can use them without the kit.
+  The kit hands both on under the names they had, `cantrips_synth::Filter`
+  and `cantrips_synth::Lfo`, and their samples are the same bits. The kit
+  therefore needs a `cantrips` later than 0.6.0.
+- `cantrips::lfo`: `LfoShape::at` gives the wave at any place of its cycle,
+  and `Lfo::phase` says where the LFO is. With both, two things move alike
+  with one ahead of the other, as the two sides of a tremolo do.
+- `cantrips::delay`: `DelayLine`, a delay line that can be read between two
+  frames, for delays that move, as in a chorus. It lays a curve through the
+  four frames around the place asked for.
+- `cantrips::delay`: `StereoDelay::set_ping_pong` sends the repeats from side
+  to side. It is off unless asked for, and the delay then gives the bits it
+  gave before.
+- `cantrips::chorus`: `Chorus`, a stereo chorus with rate, depth, width and
+  mix. Two copies of each side move in opposite directions about 12 and 17
+  ms, read between the frames of a `DelayLine`. Its settings glide. It is
+  new, and nobody has judged it by ear.
+- `cantrips::tremolo`: `Tremolo`, a stereo tremolo with rate, depth, shape
+  (sine, triangle or square) and pan, which lets the sound swing from side
+  to side. The level takes 2 ms for a full swing at the least, so a square
+  chops without a click and no setting clicks either. It is new, and nobody
+  has judged it by ear.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.
 - `cantrips-synth`: `Instrument::taken_away`, the count of notes that were
   taken away to make room for a new one, so that an app can say that more
   keys are played than there are voices.
+
+### Changed
+
+- `cantrips-synth`: `Instrument::new` gives a `Result` and refuses a sample
+  rate that is not within 8,000 to 192,000 Hz with `InstrumentError`. It
+  brought such a rate into range before, and the instrument was then out of
+  tune with nothing to say why. Add a `?` where you make the instrument.
+  The parts of a voice (`Oscillator`, `Filter`, `Envelope`, `Lfo`, `Glide`)
+  still cannot fail: they trust the rate, which the instrument has checked.
+  The crate text of `cantrips` says who checks a sample rate and who trusts
+  it.
 
 ### Documentation
 

@@ -17,7 +17,9 @@ This is a complete `src/main.rs`: a synth with a saw oscillator, a filter and an
 sixteen voices. It plays a chord into two buffers that are ready for a WAV file.
 
 ```rust
-use cantrips_synth::{Envelope, Filter, Instrument, NoteId, Oscillator, Param, Playing, Shape, Unit, Voice};
+use cantrips_synth::{
+    Envelope, Filter, Instrument, InstrumentError, NoteId, Oscillator, Param, Playing, Shape, Unit, Voice,
+};
 
 const CUTOFF: usize = 0; // a control's number is its place in the table
 const RESONANCE: usize = 1;
@@ -59,13 +61,13 @@ impl Voice for MyVoice {
     }
 }
 
-fn main() {
+fn main() -> Result<(), InstrumentError> {
     let rate = 48_000;
     let mut synth = Instrument::new(rate, &TABLE, 16, |_| MyVoice {
         osc: Oscillator::new(rate, Shape::Saw),
         filter: Filter::new(rate),
         env: Envelope::new(rate),
-    });
+    })?; // the instrument checks the sample rate, once for all its parts
     for (n, key) in [60.0, 64.0, 67.0].into_iter().enumerate() {
         synth.note_on(NoteId(n as u64), key, 0.8, n * 4_800); // key 60.0 is middle C; then the frame it starts on
         synth.note_off(NoteId(n as u64), 48_000);
@@ -76,6 +78,7 @@ fn main() {
     synth.process(&mut left[24_000..], &mut right[24_000..]);
     let peak = left.iter().fold(0.0f32, |p, x| p.max(x.abs()));
     println!("peak {peak:.3}, ceiling {:.3}, still sounding: {}", synth.ceiling(), synth.sounding());
+    Ok(())
 }
 ```
 
@@ -117,7 +120,7 @@ A setter that gets the values it already has returns after a comparison, so a vo
 - **Controls.** `set(control, value)` or `set_position(control, 0.0..=1.0)`. The voice sees every control move to
   its new value in 20 ms, in a straight line. Before the first sample a value holds at once.
 - **A limiter is last**, with its ceiling at -3 dBFS. Sound under the ceiling passes bit for bit. If your app adds
-  several instruments up and limits the sum, make each with `Instrument::new(..).without_limiter()`: it sounds the
+  several instruments up and limits the sum, make each with `Instrument::new(..)?.without_limiter()`: it sounds the
   same, bit for bit, where the limiter had nothing to do, and nothing holds it down where it had.
 - **Bad numbers.** A voice that gives a value that is not a number is silenced alone, and `faults()` counts it.
 
@@ -202,7 +205,8 @@ The cost of one voice has not been measured on a quiet machine yet. `tests/speed
 ## What is not done, and not proven
 
 - No ear has judged any of it. Every figure above is a measurement of numbers.
-- Tested at 44.1 and 48 kHz only. Rates from 8 to 192 kHz are accepted.
+- Tested at 44.1 and 48 kHz only. Rates from 8 to 192 kHz are accepted; the instrument refuses others. A part
+  used alone trusts its rate and brings another into that range.
 - The filter's cutoff is exact, but near half the sample rate its curve is squeezed, as with every filter of this
   kind. It does not distort, and a resonance of 20 does not make it sing by itself.
 - The oscillator has no hard sync, no frequency modulation at audio speed and no wavetables. A pitch that changes

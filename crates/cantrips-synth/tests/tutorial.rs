@@ -34,5 +34,5 @@ fn step_4_modulation() {
 
 #[test]
 fn step_5_voices() {
-    step5::main();
+    step5::main().expect("48 kHz is a sample rate");
 }
