@@ -2,12 +2,12 @@
 
 # Cantrips
 
-**Small audio processors that work on plain buffers: gain, pan, meters, an equaliser, a drive, a compressor, a limiter and a sampler.**
+**Small audio processors that work on plain buffers: gain, pan, meters, an equaliser, a drive, a compressor, a limiter, a sampler and clips of a recording. A second crate is a kit for building a synthesizer.**
 
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.5.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting and sample playback.
+**Status** · Early implementation (workspace 0.5.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, sample playback and clips. The synth kit, `cantrips-synth` 0.1.0, is in this repository and not on crates.io yet.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -244,6 +244,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **No clicks:** notes start, stop, loop, glide and are stolen with short fades.
 - **On the audio thread** nothing allocates, locks or frees. A finished sound is kept until you call `collect_finished`
   elsewhere.
+
+## Cut a recording into clips
+
+`cantrips::clip::Clip` is some frames of a sound, a level, and a fade at each end: what an arranger places on its timeline
+and what a wave editor cuts a file into.
+
+```rust
+use cantrips::clip::{Clip, Fade};
+
+let sound = vec![1.0f32; 1000];
+let mut clip = Clip::whole(&sound);
+clip.fade_in = Fade::over(100);
+
+// Cut it in the middle of its fade. The two halves together are still the whole.
+let (first, second) = clip.split(50).unwrap();
+let (mut whole, mut halves) = (vec![0.0; 1000], vec![0.0; 1000]);
+clip.mix(0, &mut [&mut whole[..]]);
+first.mix(0, &mut [&mut halves[..]]);
+second.mix(-50, &mut [&mut halves[..]]);
+assert_eq!(whole, halves);
+```
+
+- **It holds no samples,** so cutting, trimming and moving copy nothing and lose nothing.
+- **A cut is exact.** A clip can be cut anywhere, also inside a fade, and its parts one after the other are the whole, bit
+  for bit. A fade is a straight line or has equal power.
+- **`mix` keeps no state** and allocates nothing, so a player can jump into the middle of a fade.
+- It converts no sample rate, and nobody has judged its fades by ear yet.
 
 ## Build your own synth
 
