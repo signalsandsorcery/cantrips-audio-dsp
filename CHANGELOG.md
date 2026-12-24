@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+- `cantrips::clip::Clip` says that a fade is at the clip's end, not at the
+  sound's, with an example: a clip that is set longer than its sound falls
+  over silence, and the sound stops at full level.
+
 ## 0.6.0 (2026-12-24)
 
 ### Added
