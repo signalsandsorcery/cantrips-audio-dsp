@@ -7,6 +7,7 @@
 //! - [`clip::Clip`]: a piece of a recording with its fades, for arrangers and editors.
 //! - [`eq::Equalizer`]: filter bands in a row, with settings that glide.
 //! - [`drive::Drive`]: the rounded clipping of a guitar pedal.
+//! - [`stretch::Stretch`]: a recording slower or faster at its own pitch.
 //! - [`compressor::Compressor`]: a compressor with a soft knee and a side-chain.
 //! - [`reverb::Reverb`]: a stereo room whose decay time is given in milliseconds.
 #![deny(unsafe_code)]
@@ -25,6 +26,7 @@ pub mod math;
 pub mod meter;
 pub mod reverb;
 pub mod sampler;
+pub mod stretch;
 pub mod synth;
 
 #[cfg(doctest)]

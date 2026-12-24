@@ -4,6 +4,11 @@
 
 ### Added
 
+- `cantrips::stretch`: `Stretch` plays a recording from half to twice its
+  speed and up to an octave lower or higher, each without the other. Both can
+  change while it plays. It can jump, and repeat a passage whose end it joins
+  to its beginning. Attacks are heard once and at their time. Its memory is
+  fixed, and playing allocates nothing.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.

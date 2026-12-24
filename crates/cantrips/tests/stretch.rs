@@ -1,0 +1,595 @@
+//! `Stretch` against a plain version of the same method that has the whole sound and all the time in the world, and
+//! against what a listener would notice.
+
+use cantrips::stretch::{MAX_PITCH, MAX_SPEED, MIN_PITCH, MIN_SPEED, Stretch};
+use std::f64::consts::TAU;
+
+const RATE: u32 = 48_000;
+
+/// A sound with no period, so that only one place fits best: a glide, a few tones that beat, and quiet noise.
+fn music(frames: usize) -> Vec<f32> {
+    let mut noise = 1u32;
+    (0..frames)
+        .map(|n| {
+            let t = n as f64 / f64::from(RATE);
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hiss = f64::from(noise >> 16) / 65_536.0 - 0.5;
+            let tones = (TAU * (110.0 * t + 90.0 * t * t)).sin() + (TAU * 331.7 * t).sin();
+            ((tones + (TAU * 517.3 * t).sin()) * 0.2 + hiss * 0.05) as f32
+        })
+        .collect()
+}
+
+fn sine(hz: f64, frames: usize) -> Vec<f32> {
+    let turn = TAU * hz / f64::from(RATE);
+    (0..frames)
+        .map(|n| (0.5 * (turn * n as f64).sin()) as f32)
+        .collect()
+}
+
+/// Up to `most` frames of both sides, in blocks of `block`.
+fn play(stretch: &mut Stretch, sound: &[Vec<f32>; 2], block: usize, most: usize) -> [Vec<f32>; 2] {
+    let mut heard = [Vec::new(), Vec::new()];
+    let mut outs = [vec![0.0; block], vec![0.0; block]];
+    while heard[0].len() < most {
+        let count = block.min(most - heard[0].len());
+        let [left, right] = &mut outs;
+        let filled = stretch.process(sound, &mut [&mut left[..count], &mut right[..count]]);
+        for (heard, out) in heard.iter_mut().zip(&outs) {
+            heard.extend_from_slice(&out[..filled]);
+        }
+        if filled < count {
+            break;
+        }
+    }
+    heard
+}
+
+fn all(sound: &[f32], speed: f64) -> Vec<f32> {
+    let mut stretch = Stretch::new(RATE);
+    stretch.set_speed(speed);
+    let sound = [sound.to_vec(), sound.to_vec()];
+    let [left, _] = play(&mut stretch, &sound, 256, usize::MAX);
+    left
+}
+
+/// The method as the paper gives it: whole pieces under a window, added up, each place searched from scratch.
+fn whole_file(sound: &[f32], speed: f64) -> Vec<f32> {
+    let half = (0.035 * f64::from(RATE) / 2.0).round() as usize;
+    let reach = (0.008 * f64::from(RATE)).round() as i64;
+    let at = |n: i64| f64::from(*sound.get(n as usize).unwrap_or(&0.0));
+    let length = (sound.len() as f64 / speed).ceil() as usize;
+    let mut out = vec![0.0f64; length + 2 * half];
+    let mut before = 0i64;
+    for k in 0..length.div_ceil(half) {
+        let wanted = ((k * half) as f64 * speed).round() as i64;
+        let mut place = wanted;
+        if k > 0 {
+            let follows = before + half as i64;
+            let mut most = f64::NEG_INFINITY;
+            for candidate in (wanted - reach).max(0)..=wanted + reach {
+                let (mut product, mut energy) = (0.0, 0.0);
+                for n in 0..2 * half as i64 {
+                    let x = at(candidate + n);
+                    product += at(follows + n) * x;
+                    energy += x * x;
+                }
+                let fit = product / energy.sqrt();
+                if fit > most {
+                    (most, place) = (fit, candidate);
+                }
+            }
+        }
+        for n in 0..2 * half {
+            // It rises over the first half, falls over the second, and two that overlap add up to 1.
+            let x = 1.0 - (n as f64 / half as f64 - 1.0).abs();
+            let window = if k == 0 && n < half {
+                1.0
+            } else {
+                x * x * (3.0 - 2.0 * x)
+            };
+            out[k * half + n] += window * at(place + n as i64);
+        }
+        before = place;
+    }
+    out.truncate(length);
+    out.iter().map(|x| *x as f32).collect()
+}
+
+fn largest(x: impl Iterator<Item = f32>) -> f32 {
+    x.fold(0.0, |most, x| most.max(x.abs()))
+}
+
+fn largest_step(x: &[f32]) -> f32 {
+    largest(x.windows(2).map(|pair| pair[1] - pair[0]))
+}
+
+#[test]
+fn it_is_the_whole_file_version() {
+    // It comes in slowly, for the plain version knows no attacks. The end is left out: there the sound has nothing more to
+    // compare, so any place is as good as another.
+    let mut sound = music(36_000);
+    for (n, x) in sound.iter_mut().take(9_600).enumerate() {
+        *x *= n as f32 / 9_600.0;
+    }
+    for speed in [0.5, 0.75, 1.5] {
+        let (heard, whole) = (all(&sound, speed), whole_file(&sound, speed));
+        assert_eq!(heard.len(), whole.len(), "at {speed}");
+        let most = heard.len() - 3 * 840;
+        let off = largest(heard.iter().zip(&whole).take(most).map(|(a, b)| a - b));
+        assert!(off < 1e-5, "at {speed}: off by {off}");
+    }
+}
+
+#[test]
+fn at_its_own_speed_it_is_the_sound() {
+    let sound = [music(20_001), sine(300.0, 20_001)];
+    let mut stretch = Stretch::new(RATE);
+    assert_eq!(play(&mut stretch, &sound, 100, usize::MAX), sound);
+}
+
+#[test]
+fn blocks_of_any_size_give_the_same_samples() {
+    let sound = [music(30_000), sine(300.0, 30_000)];
+    let with = |block| {
+        let mut stretch = Stretch::new(RATE);
+        stretch.set_speed(0.8);
+        // In the middle the pitch and the speed change.
+        let mut heard = play(&mut stretch, &sound, block, 9_973);
+        stretch.set_pitch(1.26);
+        stretch.set_speed(0.7);
+        let more = play(&mut stretch, &sound, block, usize::MAX);
+        heard
+            .iter_mut()
+            .zip(more)
+            .for_each(|(heard, more)| heard.extend(more));
+        heard
+    };
+    let whole = with(1 << 17);
+    assert!(
+        (41_000..42_000).contains(&whole[0].len()),
+        "{}",
+        whole[0].len()
+    );
+    for block in [1, 7, 128, 839, 840, 841] {
+        assert_eq!(with(block), whole, "blocks of {block}");
+    }
+}
+
+/// The strength of a tone in the middle of the sound.
+fn strength(x: &[f32], hz: f64) -> f64 {
+    let middle = &x[x.len() / 4..x.len() * 3 / 4];
+    let (mut a, mut b) = (0.0, 0.0);
+    for (n, x) in middle.iter().enumerate() {
+        let (sin, cos) = (TAU * hz * n as f64 / f64::from(RATE)).sin_cos();
+        let window = 1.0 - (TAU * n as f64 / middle.len() as f64).cos();
+        a += f64::from(*x) * sin * window;
+        b += f64::from(*x) * cos * window;
+    }
+    2.0 * a.hypot(b) / middle.len() as f64
+}
+
+/// The frequency of a tone, from the places where it goes up through zero, and its level.
+fn tone_of(x: &[f32]) -> (f64, f64) {
+    let middle = &x[x.len() / 8..x.len() * 7 / 8];
+    let ups: Vec<f64> = middle
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
+        .map(|(n, pair)| n as f64 + f64::from(pair[0] / (pair[0] - pair[1])))
+        .collect();
+    let long = ups[ups.len() - 1] - ups[0];
+    let squares: f64 = middle.iter().map(|x| f64::from(*x) * f64::from(*x)).sum();
+    (
+        (ups.len() - 1) as f64 * f64::from(RATE) / long,
+        (2.0 * squares / middle.len() as f64).sqrt(),
+    )
+}
+
+#[test]
+fn the_pitch_and_the_level_stay() {
+    let sound = sine(440.0, 96_000);
+    for speed in [0.5, 0.8, 1.25, 1.9] {
+        let heard = all(&sound, speed);
+        let (hz, level) = tone_of(&heard);
+        assert!((hz / 440.0 - 1.0).abs() < 0.001, "at {speed}: {hz} Hz");
+        assert!((0.48..0.52).contains(&level), "at {speed}: level {level}");
+        // Nothing where the tone would be if the speed had moved it.
+        let moved = strength(&heard, 440.0 * speed);
+        assert!(moved < 0.005, "at {speed}: {moved} at the moved pitch");
+    }
+}
+
+/// The sound with a loop written out again and again, and each end joined to what lies before the loop.
+fn written_out(sound: &[f32], (from, to): (usize, usize), frames: usize) -> Vec<f32> {
+    let join = 480.min(to - from);
+    let mut joined = sound[..to].to_vec();
+    for n in 0..join {
+        let x = (n as f32 + 0.5) / join as f32;
+        let gain = x * x * (3.0 - 2.0 * x);
+        let comes = (from + n).checked_sub(join).map_or(0.0, |at| sound[at]);
+        joined[to - join + n] += gain * (comes - joined[to - join + n]);
+    }
+    let mut written = joined.clone();
+    while written.len() < frames {
+        written.extend_from_slice(&joined[from..]);
+    }
+    written
+}
+
+#[test]
+fn a_loop_sounds_as_if_it_were_written_out_and_joined() {
+    let sound = music(40_000);
+    for (from, to) in [
+        (5_000, 25_000),
+        (12_345, 13_000),
+        (0, 40_000),
+        (100, 9_000),
+        (700, 900),
+    ] {
+        let written = written_out(&sound, (from, to), 80_000);
+        for (speed, pitch) in [(1.0, 1.0), (1.5, 1.0), (0.6, 1.3)] {
+            let heard = |sound: &[f32], repeat| {
+                let mut stretch = Stretch::new(RATE);
+                stretch.set_speed(speed);
+                stretch.set_pitch(pitch);
+                stretch.set_loop(repeat);
+                play(&mut stretch, &[sound.to_vec(), sound.to_vec()], 128, 45_000)
+            };
+            let [looped, _] = heard(&sound, Some((from, to)));
+            let [straight, _] = heard(&written, None);
+            let first = looped.iter().zip(&straight).position(|(a, b)| a != b);
+            assert_eq!(first, None, "{from} to {to} at {speed} and {pitch}");
+            assert_eq!(looped.len(), 45_000);
+        }
+    }
+}
+
+/// How much steeper than the tone itself the steepest step of `heard` is, in percent.
+fn steeper(heard: &[f32], own: f32) -> f32 {
+    100.0 * (largest_step(heard) / own - 1.0)
+}
+
+#[test]
+fn a_speed_that_changes_from_round_to_round_makes_no_step() {
+    for hz in [110.0, 440.0] {
+        // A passage that is cut where the tone is the opposite of itself: some periods and a half.
+        let from = 48_000usize;
+        let long = ((12_000.0 * hz / 48_000.0_f64).floor() + 0.5) * 48_000.0 / hz;
+        let to = from + long.round() as usize;
+        let sound = [sine(hz, 200_000), sine(hz, 200_000)];
+        let own = largest_step(&sound[0]);
+        for pitch in [1.0, 1.5] {
+            let mut stretch = Stretch::new(RATE);
+            stretch.set_pitch(pitch);
+            stretch.set_loop(Some((from, to)));
+            stretch.start_at(from);
+            let (mut heard, mut speed, mut before) = (Vec::new(), 0.5, from as f64);
+            let mut rounds = vec![0usize];
+            stretch.set_speed(speed);
+            while rounds.len() <= 12 {
+                heard.extend_from_slice(&play(&mut stretch, &sound, 64, 64)[0]);
+                let now = stretch.position();
+                if now < before {
+                    rounds.push(heard.len());
+                    speed = (speed + 0.05_f64).min(1.0);
+                    stretch.set_speed(speed);
+                }
+                before = now;
+            }
+            for (round, pair) in rounds.windows(2).enumerate() {
+                let speed = (0.5 + 0.05 * round as f64).min(1.0);
+                let off = (pair[1] - pair[0]) as f64 - (to - from) as f64 / speed;
+                assert!(off.abs() < 240.0, "round {round} is off by {off}");
+            }
+            // The tone begins out of nothing, and that is a bend of its own.
+            let heard = &heard[1_000..];
+            let more = steeper(heard, own * pitch as f32);
+            println!("{hz} Hz, pitch {pitch}: {more:.2} percent steeper");
+            // Where two pieces do not quite agree they fade across, and that bends a low tone more than a high one.
+            let most = if hz < 200.0 { 4.0 } else { 1.0 };
+            assert!(more < most, "{hz} Hz, pitch {pitch}: {more} percent");
+        }
+    }
+}
+
+const HIT: usize = 6_000;
+const HITS: usize = 16;
+
+/// A bar of drums at 120 beats a minute, a hit on every sixteenth, each a kick, a snare or a hat. `rise` is how long a hit
+/// takes to get loud, in frames, and `bass` the level of a tone that sounds through all of it.
+fn drums(rise: f64, bass: f64) -> Vec<f32> {
+    let mut noise = 1u32;
+    (0..HITS * HIT)
+        .map(|n| {
+            let (hit, frame) = (n / HIT, (n % HIT) as f64);
+            let at = frame / f64::from(RATE);
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hiss = f64::from(noise >> 16) / 32_768.0 - 1.0;
+            let sound = match hit % 4 {
+                0 => {
+                    let turns = 50.0 * at + 6.0 * (1.0 - (-at * 30.0).exp());
+                    (TAU * turns).cos() * (-at * 18.0).exp() + 0.2 * hiss * (-at * 300.0).exp()
+                }
+                2 => hiss * (-at * 30.0).exp(),
+                _ => hiss * (-at * 120.0).exp(),
+            };
+            let tone = bass * (TAU * 55.0 * n as f64 / f64::from(RATE)).sin();
+            (0.5 * sound * ((frame + 1.0) / rise).min(1.0) + tone) as f32
+        })
+        .collect()
+}
+
+/// The attacks around the place of each hit of a round, that have at least a tenth of the loudest one's level: how many
+/// there are, and how far from its place the first one is, in frames. The bass is not looked at.
+fn attacks(round: &[f32], long: f64) -> Vec<(usize, f64)> {
+    const BLOCK: usize = 48;
+    let changes: Vec<f32> = round.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let level: Vec<f32> = changes
+        .chunks(BLOCK)
+        .map(|block| largest(block.iter().copied()))
+        .collect();
+    (0..HITS)
+        .map(|hit| {
+            let place = hit as f64 * long / HITS as f64;
+            let middle = place as usize / BLOCK;
+            let around = middle.saturating_sub(25)..(middle + 40).min(level.len());
+            let most = largest(level[around.clone()].iter().copied());
+            let (mut found, mut last) = (Vec::new(), 0);
+            for n in around {
+                let before = largest(level[n.saturating_sub(4)..n].iter().copied());
+                let far = found.is_empty() || n > last + 4;
+                if level[n] > 0.1 * most && level[n] > 1.7 * before && far {
+                    found.push(n);
+                    last = n;
+                }
+            }
+            let first = found
+                .first()
+                .map_or(f64::NAN, |n| (n * BLOCK) as f64 - place);
+            (found.len(), first)
+        })
+        .collect()
+}
+
+#[test]
+fn every_drum_is_heard_once_and_at_its_time() {
+    for (rise, bass, speeds) in [
+        (1.0, 0.2, &[1.0, 0.75, 0.5, 1.5][..]),
+        (144.0, 0.2, &[0.9, 0.5]),
+        (384.0, 0.0, &[1.0, 0.9, 0.5]),
+    ] {
+        let sound = [drums(rise, bass), drums(rise, bass)];
+        for &speed in speeds {
+            let mut stretch = Stretch::new(RATE);
+            stretch.set_speed(speed);
+            stretch.set_loop(Some((0, HITS * HIT)));
+            let long = (HITS * HIT) as f64 / speed;
+            let [heard, _] = play(&mut stretch, &sound, 128, (long * 2.1) as usize);
+            let hits: Vec<(usize, f64)> = (0..2)
+                .flat_map(|round| attacks(&heard[(f64::from(round) * long) as usize..], long))
+                .collect();
+            let of = |n: usize| hits.iter().filter(|(count, _)| *count == n).count();
+            let far = hits.iter().map(|(_, off)| off.abs()).fold(0.0, f64::max);
+            // At its own speed the sound is what it was, so that row says how well the attacks are found here.
+            let what = format!("rise {rise}, bass {bass}, speed {speed}");
+            let twice = hits.len() - of(1);
+            println!(
+                "{what}: {twice} of {} are not heard once, up to {far:.0} frames off",
+                hits.len()
+            );
+            assert_eq!(of(0), 0, "{what}: hits are lost");
+            assert!(twice <= if rise > 200.0 { 2 } else { 0 }, "{what}: {twice}");
+            assert!(far <= 288.0, "{what}: {far} frames off");
+        }
+    }
+}
+
+#[test]
+fn another_pitch_is_exact_and_the_length_stays() {
+    let sound = sine(440.0, 48_000);
+    for pitch in [0.5, 2.0_f64.powf(-5.0 / 12.0), 1.5, 2.0] {
+        for speed in [0.5, 1.7] {
+            let mut stretch = Stretch::new(RATE);
+            stretch.set_speed(speed);
+            stretch.set_pitch(pitch);
+            let [heard, _] = play(
+                &mut stretch,
+                &[sound.clone(), sound.clone()],
+                256,
+                usize::MAX,
+            );
+            let long = 48_000.0 / speed;
+            assert!(
+                (heard.len() as f64 - long).abs() <= 2.0,
+                "{} frames, not {long}",
+                heard.len()
+            );
+            let (hz, level) = tone_of(&heard);
+            let off = hz / (440.0 * pitch) - 1.0;
+            assert!(off.abs() < 0.001, "{pitch} at {speed}: {hz} Hz");
+            assert!(
+                (0.48..0.52).contains(&level),
+                "{pitch} at {speed}: level {level}"
+            );
+        }
+    }
+}
+
+#[test]
+fn what_does_not_fit_at_a_higher_pitch_is_left_out() {
+    let sound = [sine(15_000.0, 48_000), sine(9_000.0, 48_000)];
+    let mut stretch = Stretch::new(RATE);
+    stretch.set_pitch(2.0);
+    let [too_high, fits] = play(&mut stretch, &sound, 256, usize::MAX);
+    let middle = |x: &[f32]| largest(x[4_000..40_000].iter().copied());
+    assert!(middle(&too_high) < 0.0005, "{}", middle(&too_high));
+    assert!(middle(&fits) > 0.4, "{}", middle(&fits));
+}
+
+#[test]
+fn the_position_is_what_is_heard() {
+    let sound = [music(40_000), music(40_000)];
+    for (speed, pitch) in [(1.0, 1.0), (0.5, 1.0), (0.5, 2.0), (1.6, 0.7)] {
+        let mut stretch = Stretch::new(RATE);
+        stretch.set_speed(speed);
+        stretch.set_pitch(pitch);
+        for blocks in 1..150 {
+            play(&mut stretch, &sound, 100, 100);
+            let off = stretch.position() - f64::from(blocks) * 100.0 * speed;
+            assert!(
+                off.abs() < 0.01,
+                "{speed} and {pitch}: off by {off} after {blocks}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_position_stays_inside_the_loop() {
+    let sound = [music(40_000), music(40_000)];
+    let mut stretch = Stretch::new(RATE);
+    stretch.set_speed(1.3);
+    stretch.seek(9_000);
+    stretch.set_loop(Some((10_000, 14_000)));
+    let mut before = 9_000.0;
+    for _ in 0..500 {
+        play(&mut stretch, &sound, 64, 64);
+        let now = stretch.position();
+        assert!((9_000.0..14_000.0).contains(&now), "at {now}");
+        let ran = if now < before { now + 4_000.0 } else { now } - before;
+        assert!((ran - 64.0 * 1.3).abs() < 1e-6, "ran {ran} from {before}");
+        before = now;
+    }
+}
+
+#[test]
+fn a_new_speed_is_heard_soon_and_makes_no_click() {
+    let sound = [sine(220.0, 480_000), sine(330.0, 480_000)];
+    let own = [largest_step(&sound[0]), largest_step(&sound[1])];
+    let mut stretch = Stretch::new(RATE);
+    // The last sample before each change, so that the change itself is looked at too.
+    let mut last = [0.0, 0.0];
+    for turn in 0..60 {
+        let speed = 0.5 + f64::from(turn * 7 % 11) / 10.0;
+        stretch.set_speed(speed);
+        let more = play(&mut stretch, &sound, 100, 840);
+        let from = stretch.position();
+        let after = play(&mut stretch, &sound, 100, 2_000);
+        let ran = stretch.position() - from;
+        assert!((ran - 2_000.0 * speed).abs() < 1e-6, "at {speed}: {ran}");
+        for side in 0..2 {
+            let mut heard = vec![last[side]];
+            heard.extend_from_slice(&more[side]);
+            heard.extend_from_slice(&after[side]);
+            last[side] = after[side][1_999];
+            let step = largest_step(&heard);
+            assert!(step < 1.6 * own[side], "at {speed}: a step of {step}");
+        }
+    }
+}
+
+#[test]
+fn a_jump_and_a_changed_loop_make_no_click() {
+    let sound = [sine(220.0, 480_000), sine(220.0, 480_000)];
+    // Two waves that fade across may be out of step, and one fades within 840 frames.
+    let own = largest_step(&sound[0]) + 0.5 * 2.0 / 840.0 * 2.0;
+    for speed in [1.0, 0.7] {
+        let mut stretch = Stretch::new(RATE);
+        stretch.set_speed(speed);
+        let mut heard = Vec::new();
+        for turn in 0..200usize {
+            match turn % 4 {
+                0 => stretch.seek(turn * 1_777 % 90_000),
+                // A loop whose end was just passed, and a moment later no loop.
+                1 => {
+                    let now = stretch.position() as usize;
+                    stretch.set_loop(Some((now / 2, now + 700)));
+                }
+                2 => stretch.set_loop(None),
+                _ => stretch.set_loop(Some((1_000, 1_000 + turn * 31))),
+            }
+            // An odd count, so that the changes fall on every part of an overlap.
+            let [more, _] = play(&mut stretch, &sound, 97, 1_301);
+            assert_eq!(more.len(), 1_301);
+            heard.extend(more);
+        }
+        let step = largest_step(&heard);
+        assert!(step < own, "at {speed}: a step of {step}, allowed {own}");
+    }
+}
+
+#[test]
+fn a_loop_set_ahead_of_its_end_changes_nothing_until_then() {
+    let sound = [music(60_000), music(60_000)];
+    for speed in [1.0, 0.75] {
+        let run = |repeat| {
+            let mut stretch = Stretch::new(RATE);
+            stretch.set_speed(speed);
+            let mut heard = play(&mut stretch, &sound, 128, 5_003);
+            stretch.set_loop(repeat);
+            let more = play(&mut stretch, &sound, 128, 15_000);
+            heard[0].extend_from_slice(&more[0]);
+            std::mem::take(&mut heard[0])
+        };
+        assert!(run(None) == run(Some((2_000, 40_000))), "at {speed}");
+    }
+}
+
+#[test]
+fn it_ends_where_the_sound_ends_and_can_go_on() {
+    let sound = [music(10_000), music(10_000)];
+    let mut stretch = Stretch::new(RATE);
+    stretch.set_speed(0.5);
+    let (mut left, mut right) = (vec![9.0; 30_000], vec![9.0; 30_000]);
+    let outs = &mut [&mut left[..], &mut right[..]];
+    assert_eq!(stretch.process(&sound, outs), 20_000);
+    assert!(
+        left[20_000..]
+            .iter()
+            .chain(&right[20_000..])
+            .all(|x| *x == 0.0)
+    );
+    assert_eq!(stretch.position(), 10_000.0);
+    assert_eq!(play(&mut stretch, &sound, 64, 64)[0].len(), 0);
+    stretch.set_speed(1.0);
+    stretch.seek(4_000);
+    assert_eq!(
+        play(&mut stretch, &sound, 64, usize::MAX)[0],
+        sound[0][4_000..]
+    );
+    // A loop takes it back too.
+    stretch.set_loop(Some((1_000, 9_000)));
+    assert_eq!(play(&mut stretch, &sound, 64, 640)[0].len(), 640);
+}
+
+#[test]
+fn bad_input_is_silence() {
+    let mut stretch = Stretch::new(0);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
+        stretch.set_speed(bad);
+        stretch.set_pitch(bad);
+        assert!((MIN_PITCH..=MAX_PITCH).contains(&stretch.pitch()));
+        assert!((MIN_SPEED..=MAX_SPEED).contains(&stretch.speed()));
+    }
+    let broken = [vec![f32::NAN; 9_000], vec![f32::INFINITY; 9_000]];
+    let [left, right] = play(&mut stretch, &broken, 64, 5_000);
+    assert!(left.iter().chain(&right).all(|x| *x == 0.0));
+    let empty = [Vec::new(), Vec::new()];
+    stretch.start_at(0);
+    stretch.set_loop(Some((usize::MAX - 1, usize::MAX)));
+    assert_eq!(play(&mut stretch, &empty, 64, 64)[0].len(), 0);
+    stretch.seek(usize::MAX);
+    stretch.set_loop(Some((9, 3)));
+    assert_eq!(play(&mut stretch, &empty, 64, 64)[0].len(), 0);
+    assert_eq!(stretch.process(&broken, &mut []), 0);
+}
+
+#[test]
+fn one_channel_goes_to_both_sides() {
+    let sound = music(4_000);
+    let mut stretch = Stretch::new(RATE);
+    let (mut left, mut right) = (vec![0.0; 4_000], vec![0.0; 4_000]);
+    stretch.process(&sound[..], &mut [&mut left[..], &mut right[..]]);
+    assert_eq!((&left, &right), (&sound, &sound));
+}

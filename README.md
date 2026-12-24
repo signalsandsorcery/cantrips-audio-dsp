@@ -216,6 +216,34 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 They measure level and loudness; they do not find a voice in a finished mix.
 
+## Slow down, change the pitch
+
+`cantrips::stretch` plays a recording from half to twice its speed, and up to an octave lower or higher, each without the
+other.
+
+```rust
+use cantrips::stretch::Stretch;
+
+let sound: Vec<f32> = (0..48_000).map(|n| (n as f32 * 0.05).sin()).collect();
+let mut stretch = Stretch::new(48_000);
+stretch.set_speed(0.7);
+stretch.set_pitch(1.5); // a fifth up
+stretch.set_loop(Some((12_000, 36_000)));
+let (mut left, mut right) = ([0.0; 128], [0.0; 128]);
+// In the audio callback:
+stretch.process(&sound[..], &mut [&mut left, &mut right]);
+```
+
+- **While it plays** the speed and the pitch can change, a passage can repeat, and it can jump with no click.
+- **A passage may be cut anywhere:** its end is joined to its beginning, and the rounds never drift.
+- **An attack is heard once and at its time.** In a drum loop made for the test, with a bass under it, each of 64 hits is
+  there once at every speed that was tried from 50 to 200 %, within 5 ms of its place. Where a hit takes 8 ms to get loud, at
+  most one in 64 is heard twice.
+- **At its own speed and pitch** it gives the recording's own samples, bit for bit.
+- **Fixed memory,** whatever the length of the recording.
+
+It is waveform-similarity overlap-add (WSOLA) that lays its pieces around the attacks.
+
 ## Play samples
 
 A pool of sampler voices plays recorded sounds at any pitch, with an envelope, loops, velocity, pan, choke groups and voice
