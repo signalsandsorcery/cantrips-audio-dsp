@@ -1,5 +1,5 @@
-//! Delays: [`StereoDelay`], an echo with feedback and damping, and [`DelayLine`], the plain line that can be read
-//! between two frames, for delays that move. Neither allocates while it plays.
+//! Delays: [`StereoDelay`], an echo with feedback, damping and ping-pong, and [`DelayLine`], the plain line that can be
+//! read between two frames, for delays that move. Neither allocates while it plays.
 //!
 //! # Reading between two frames
 //!
@@ -61,6 +61,9 @@ pub struct StereoDelay {
     mix: f32,
     /// Feedback, damping and mix on their way to what was asked for.
     glides: [Glide; 3],
+    /// How far the repeats cross to the other side, from 0 (each side its own) to 1 (ping-pong), and its way there.
+    crossed: f32,
+    cross: Glide,
     gliding: bool,
     lp_l: f32,
     lp_r: f32,
@@ -88,6 +91,8 @@ impl StereoDelay {
             damping: 0.0,
             mix: 0.5,
             glides: [glide(0.0), glide(0.0), glide(0.5)],
+            crossed: 0.0,
+            cross: glide(0.0),
             gliding: true,
             lp_l: 0.0,
             lp_r: 0.0,
@@ -121,6 +126,22 @@ impl StereoDelay {
         self.gliding = true;
     }
 
+    /// Ping-pong: the repeats go from side to side. The two sides that come in are taken together, at half the level
+    /// of each, so that a sound in the middle keeps its level. The first repeat is heard on the left, the next on the
+    /// right, and so on. Without ping-pong each side repeats on its own, as it always did.
+    ///
+    /// Changed while it plays, the one fades into the other over 480 frames. The dry sound stays where it is.
+    pub fn set_ping_pong(&mut self, on: bool) {
+        self.cross.set(if on { 1.0 } else { 0.0 });
+        self.gliding = true;
+    }
+
+    /// Whether ping-pong was asked for.
+    #[must_use]
+    pub fn ping_pong(&self) -> bool {
+        self.cross.wanted() != 0.0
+    }
+
     /// Clears delay buffers and damping state to zero.
     pub fn reset(&mut self) {
         self.buf_l.fill(0.0);
@@ -131,6 +152,7 @@ impl StereoDelay {
         for g in &mut self.glides {
             *g = glide(g.wanted());
         }
+        self.cross = glide(self.cross.wanted());
         self.gliding = true;
         self.lp_l = 0.0;
         self.lp_r = 0.0;
@@ -153,7 +175,8 @@ impl StereoDelay {
         self.started = true;
         if self.gliding {
             [self.feedback, self.damping, self.mix] = self.glides.each_mut().map(Glide::step);
-            self.gliding = self.glides.iter().any(Glide::is_moving);
+            self.crossed = self.cross.step();
+            self.gliding = self.glides.iter().any(Glide::is_moving) || self.cross.is_moving();
         }
         let read_pos = (self.write_pos + cap - self.heard) % cap;
 
@@ -181,8 +204,21 @@ impl StereoDelay {
             self.lp_r = 0.0;
         }
 
-        self.buf_l[self.write_pos] = xl + self.lp_l * self.feedback;
-        self.buf_r[self.write_pos] = xr + self.lp_r * self.feedback;
+        // What goes into each side's line: its own input and its own repeats, or with ping-pong the mean of both inputs
+        // on the left and the other side's repeats. Between the two it is a part of each.
+        let (to_l, to_r, back_l, back_r) = if self.crossed == 0.0 {
+            (xl, xr, self.lp_l, self.lp_r)
+        } else {
+            let c = self.crossed;
+            (
+                xl + c * (0.5 * (xl + xr) - xl),
+                xr - c * xr,
+                self.lp_l + c * (self.lp_r - self.lp_l),
+                self.lp_r + c * (self.lp_l - self.lp_r),
+            )
+        };
+        self.buf_l[self.write_pos] = to_l + back_l * self.feedback;
+        self.buf_r[self.write_pos] = to_r + back_r * self.feedback;
         self.write_pos = (self.write_pos + 1) % cap;
 
         let dry = 1.0 - self.mix;
@@ -612,5 +648,122 @@ mod tests {
         line.reset();
         assert_eq!(line.read(3.5), 0.0);
         assert_eq!(line.samples.capacity(), room);
+    }
+
+    // ───────────── ping-pong ─────────────
+
+    fn echoes(feedback: f32) -> DelayConfig {
+        DelayConfig {
+            delay_samples: 16,
+            feedback,
+            damping: 0.0,
+            mix: 1.0,
+        }
+    }
+
+    #[test]
+    fn ping_pong_sends_the_repeats_from_side_to_side() {
+        let mut d = StereoDelay::new(64, echoes(0.5));
+        assert!(!d.ping_pong());
+        d.set_ping_pong(true);
+        assert!(d.ping_pong());
+        let mut l = vec![0.0f32; 80];
+        let mut r = vec![0.0f32; 80];
+        // On both sides: the sum goes to the left at the level of one side.
+        (l[0], r[0]) = (1.0, 1.0);
+        d.process_block(&mut l, &mut r);
+        let heard: Vec<_> = (0..80).filter(|&i| l[i] != 0.0 || r[i] != 0.0).collect();
+        assert_eq!(heard, [16, 32, 48, 64]);
+        assert_eq!((l[16], r[16]), (1.0, 0.0));
+        assert_eq!((l[32], r[32]), (0.0, 0.5));
+        assert_eq!((l[48], r[48]), (0.25, 0.0));
+        assert_eq!((l[64], r[64]), (0.0, 0.125));
+
+        // What comes in on the right alone begins on the left too, at half its level.
+        let mut d = StereoDelay::new(64, echoes(0.5));
+        d.set_ping_pong(true);
+        let mut l = vec![0.0f32; 40];
+        let mut r = vec![0.0f32; 40];
+        r[0] = 1.0;
+        d.process_block(&mut l, &mut r);
+        assert_eq!((l[16], r[16], l[32], r[32]), (0.5, 0.0, 0.0, 0.25));
+    }
+
+    #[test]
+    fn without_ping_pong_each_side_repeats_on_its_own_as_before() {
+        let config = DelayConfig {
+            delay_samples: 37,
+            feedback: 0.6,
+            damping: 0.3,
+            mix: 0.5,
+        };
+        // Switched off, it is the delay that was never asked. And nothing crosses: one side alone through a delay gives
+        // what that side gives beside any other.
+        let mut delays = [(); 4].map(|()| StereoDelay::new(64, config));
+        delays[0].set_ping_pong(false);
+        let mut seed = 5;
+        for _ in 0..2_000 {
+            let (x, y) = (noise(&mut seed), noise(&mut seed));
+            let [off, plain, left, right] = &mut delays;
+            let (l, r) = off.process_sample(x, y);
+            assert_eq!((l, r), plain.process_sample(x, y));
+            assert_eq!(l.to_bits(), left.process_sample(x, 0.0).0.to_bits());
+            assert_eq!(r.to_bits(), right.process_sample(0.0, y).1.to_bits());
+        }
+    }
+
+    #[test]
+    fn ping_pong_fades_in_and_out_with_no_jump() {
+        let sine = |i: usize| (i as f32 * 100.0 / 48_000.0 * core::f32::consts::TAU).sin() * 0.5;
+        for on in [true, false] {
+            let mut d = StereoDelay::new(
+                48_000,
+                DelayConfig {
+                    delay_samples: 5_040, // half a wave late: the worst case
+                    feedback: 0.5,
+                    damping: 0.2,
+                    mix: 1.0,
+                },
+            );
+            d.set_ping_pong(!on);
+            let (mut last, mut largest, mut own) = ((0.0f32, 0.0f32), 0.0f32, 0.0f32);
+            for i in 0..120_000 {
+                if i == 48_120 {
+                    d.set_ping_pong(on);
+                }
+                // The right side a quarter of a wave behind, so that the two sides are not the same.
+                let now = d.process_sample(sine(i), sine(i + 360));
+                let step = (now.0 - last.0).abs().max((now.1 - last.1).abs());
+                last = now;
+                // The sound's own steps: before the change, and when the new sound has settled.
+                if (36_000..48_120).contains(&i) || i > 110_000 {
+                    own = own.max(step);
+                } else if i >= 48_120 {
+                    largest = largest.max(step);
+                }
+            }
+            println!("ping-pong {on}: largest step {largest:.4}, the sound's own {own:.4}");
+            assert!(largest < own * 2.0, "to {on}: {largest} against {own}");
+        }
+    }
+
+    #[test]
+    fn ping_pong_holds_at_once_in_silence_and_exactly_after_its_fade() {
+        let mut d = StereoDelay::new(16, echoes(0.0));
+        d.set_ping_pong(true);
+        d.process_sample(0.0, 0.0);
+        assert_eq!(d.crossed, 1.0, "nothing was heard yet");
+        d.set_ping_pong(false);
+        d.process_sample(0.0, 0.0);
+        assert!(d.crossed < 1.0 && d.crossed > 0.99 && d.gliding);
+        for _ in 1..480 {
+            d.process_sample(0.0, 0.0);
+        }
+        assert_eq!(d.crossed, 0.0);
+        assert!(!d.gliding, "nothing is computed any more");
+        d.set_ping_pong(true);
+        d.reset();
+        d.process_sample(0.0, 0.0);
+        assert_eq!(d.crossed, 1.0, "after a reset");
     }
 }

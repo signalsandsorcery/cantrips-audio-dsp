@@ -24,6 +24,9 @@
 - `cantrips::delay`: `DelayLine`, a delay line that can be read between two
   frames, for delays that move, as in a chorus. It lays a curve through the
   four frames around the place asked for.
+- `cantrips::delay`: `StereoDelay::set_ping_pong` sends the repeats from side
+  to side. It is off unless asked for, and the delay then gives the bits it
+  gave before.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.
