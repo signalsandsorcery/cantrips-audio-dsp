@@ -7,7 +7,7 @@
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
+**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -237,6 +237,36 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 `cantrips::delay::DelayLine` is the part underneath: a delay line that can be read between two frames, for your own
 flanger or vibrato.
+
+## Let the level go down and up
+
+**New:** the tremolo has not been judged by ear yet, and may still change.
+
+```rust
+use cantrips::lfo::LfoShape;
+use cantrips::tremolo::{Tremolo, TremoloConfig};
+use std::error::Error;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut left = vec![0.5_f32; 48_000];
+    let mut right = vec![0.5_f32; 48_000];
+
+    // Four times a second down to a fifth of the level, the two sides in turn.
+    let config = TremoloConfig { rate_hz: 4.0, depth: 0.8, shape: LfoShape::Sine, pan: 1.0 };
+    let mut tremolo = Tremolo::new(48_000, config)?;
+    tremolo.process(&mut left, &mut right)?;
+
+    // A quarter of a cycle in, the left side is at its top and the right side at its bottom.
+    println!("left {:.3}, right {:.3}", left[3_000], right[3_000]);
+    Ok(())
+}
+```
+
+- **`depth`** says how far down the level goes, and `shape` how: a sine is smooth, a triangle goes in straight lines, a
+  square chops.
+- **`pan`** lets the right side run up to half a cycle ahead, so that the sound swings from side to side.
+- **Nothing clicks.** The level takes at least 2 ms for a full swing, whatever the shape and whatever is turned.
+- **It is never louder than what comes in,** adds no delay and needs no memory beyond itself.
 
 ## Analyse a recording
 

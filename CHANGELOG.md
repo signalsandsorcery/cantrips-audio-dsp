@@ -31,6 +31,11 @@
   mix. Two copies of each side move in opposite directions about 12 and 17
   ms, read between the frames of a `DelayLine`. Its settings glide. It is
   new, and nobody has judged it by ear.
+- `cantrips::tremolo`: `Tremolo`, a stereo tremolo with rate, depth, shape
+  (sine, triangle or square) and pan, which lets the sound swing from side
+  to side. The level takes 2 ms for a full swing at the least, so a square
+  chops without a click and no setting clicks either. It is new, and nobody
+  has judged it by ear.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.

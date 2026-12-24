@@ -14,6 +14,7 @@
 //! - [`delay::StereoDelay`]: an echo with feedback, damping and ping-pong, and [`delay::DelayLine`], the line under
 //!   an effect whose delay moves.
 //! - [`chorus::Chorus`]: one sound made to seem several.
+//! - [`tremolo::Tremolo`]: the level goes down and up, or the sound swings from side to side.
 //! - [`filter::Filter`]: low, band and high pass with cutoff and resonance, which may be moved at every sample.
 //! - [`lfo::Lfo`]: a slow wave that moves other things.
 //!
@@ -46,6 +47,7 @@ pub mod reverb;
 pub mod sampler;
 pub mod stretch;
 pub mod synth;
+pub mod tremolo;
 
 /// The sample rate a part works at that trusts its rate, as a number to calculate with: brought into 8 000 to
 /// 192 000 Hz. The crate text says who checks it.
