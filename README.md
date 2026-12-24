@@ -20,6 +20,9 @@ build-essential` on Ubuntu). Then, in your project's folder (`cargo new my-app` 
 cargo add cantrips --git https://github.com/signalsandsorcery/cantrips-audio-dsp
 ```
 
+Releases are on [crates.io](https://crates.io/crates/cantrips): `cargo add cantrips`. This page describes the main branch, which can be ahead of the
+published version.
+
 Each example below is a whole `src/main.rs`.
 
 ## Limit a buffer
