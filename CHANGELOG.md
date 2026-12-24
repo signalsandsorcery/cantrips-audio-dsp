@@ -4,6 +4,15 @@
 
 ### Added
 
+- A new crate, `cantrips-synth` 0.1.0: a kit for building a synthesizer. Its
+  parts are `Oscillator` (sine, triangle, saw and pulse with rounded jumps
+  and corners), `Noise`, `Filter` (a state variable filter: low, band and
+  high), `Envelope`, `Lfo` and `Glide`. Its frame, `Instrument`, turns one
+  `Voice` into an instrument: up to 16 notes, a 5 ms fade when a voice is
+  taken away, notes and control changes on exact frames, one-voice playing
+  with glide, a table of smoothed controls and a limiter at the end. It
+  depends on `cantrips` only. See `crates/cantrips-synth/README.md`. It is not on crates.io yet.
+- A test that pins the output of `cantrips::synth`, which is unchanged.
 - `cantrips::analysis`: `Activity`, the spans in which a recording sounds, and
   `Energy`, how strong it is over time from 0 to 1.
 
