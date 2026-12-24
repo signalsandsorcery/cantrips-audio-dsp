@@ -4,6 +4,7 @@
 //! - [`limiter::Limiter`]: a peak limiter with a guaranteed ceiling.
 //! - [`meter`]: level, true-peak and loudness meters.
 //! - [`analysis`]: where a recording sounds, and how strong it is over time.
+//! - [`clip::Clip`]: a piece of a recording with its fades, for arrangers and editors.
 //! - [`eq::Equalizer`]: filter bands in a row, with settings that glide.
 //! - [`drive::Drive`]: the rounded clipping of a guitar pedal.
 //! - [`compressor::Compressor`]: a compressor with a soft knee and a side-chain.
@@ -12,6 +13,7 @@
 
 pub mod analysis;
 pub mod biquad;
+pub mod clip;
 pub mod compressor;
 pub mod delay;
 pub mod drive;
