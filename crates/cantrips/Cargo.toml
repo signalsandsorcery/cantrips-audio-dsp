@@ -1,6 +1,7 @@
 [package]
 name = "cantrips"
-description = "Small audio processors over plain buffers: gain, pan, meters, a compressor, and a limiter with a guaranteed ceiling"
+description = "Audio effects, meters and a sampler for realtime code, over plain buffers: EQ, compressor, limiter, reverb, delay, chorus, tremolo, drive, time-stretch, and a rack for effects in a row"
+readme = "../../README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

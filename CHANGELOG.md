@@ -1,9 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-24)
 
 ### Added
 
+- A new crate, `cantrips-synth` 0.1.0: a kit for building a synthesizer. Its
+  parts are `Oscillator` (sine, triangle, saw and pulse with rounded jumps
+  and corners), `Noise`, `Filter` (a state variable filter: low, band and
+  high), `Envelope`, `Lfo` and `Glide`. Its frame, `Instrument`, turns one
+  `Voice` into an instrument: up to 16 notes, a 5 ms fade when a voice is
+  taken away, notes and control changes on exact frames, one-voice playing
+  with glide, a table of smoothed controls and a limiter at the end. It
+  depends on `cantrips` only. See `crates/cantrips-synth/README.md`.
+- A test that pins the output of `cantrips::synth`, which is unchanged.
+- `cantrips::eq`: an equaliser of 1 to 8 bands whose settings glide.
+- `cantrips::drive`: `Drive`, the rounded clipping of a guitar pedal, with
+  drive, tone and level that glide, and with little that folds back.
+- `cantrips::clip`: `Clip`, some frames of a recording with a level and fades,
+  and `Fade`, straight or with equal power. A clip can be cut anywhere, also inside a fade, and its parts
+  sound exactly like the whole.
+- `Pool::set_loop` and `Voice::set_loop`, which change or take away the loop of
+  a note while it sounds, without a jump.
+- `Pool::position` and `Voice::position`: where in its sound a note is.
+- `Loop::find`, which moves the end of a loop to where it is heard least and
+  sets the crossfade's shape.
+- `cantrips::reverb::Reverb`, a stereo reverb with a decay time, damping, a
+  pre-delay and a mix. Changed settings glide. Its sound is new and may still
+  change.
+- `cantrips::analysis`: `Activity`, the spans in which a recording sounds, and
+  `Energy`, how strong it is over time from 0 to 1.
 - `cantrips::stretch`: `Stretch` plays a recording from half to twice its
   speed and up to an octave lower or higher, each without the other. Both can
   change while it plays. It can jump, and repeat a passage whose end it joins
@@ -20,7 +45,7 @@
   parts of `cantrips` now, so that an effect can use them without the kit.
   The kit hands both on under the names they had, `cantrips_synth::Filter`
   and `cantrips_synth::Lfo`, and their samples are the same bits. The kit
-  therefore needs a `cantrips` later than 0.6.0.
+  therefore needs `cantrips` 0.6.0.
 - `cantrips::lfo`: `LfoShape::at` gives the wave at any place of its cycle,
   and `Lfo::phase` says where the LFO is. With both, two things move alike
   with one ahead of the other, as the two sides of a tremolo do.
@@ -66,42 +91,6 @@
   The crate text of `cantrips` says who checks a sample rate and who trusts
   it.
 
-### Documentation
-
-- `cantrips::clip::Clip` says that a fade is at the clip's end, not at the
-  sound's, with an example: a clip that is set longer than its sound falls
-  over silence, and the sound stops at full level.
-
-## 0.6.0 (2026-12-24)
-
-### Added
-
-- A new crate, `cantrips-synth` 0.1.0: a kit for building a synthesizer. Its
-  parts are `Oscillator` (sine, triangle, saw and pulse with rounded jumps
-  and corners), `Noise`, `Filter` (a state variable filter: low, band and
-  high), `Envelope`, `Lfo` and `Glide`. Its frame, `Instrument`, turns one
-  `Voice` into an instrument: up to 16 notes, a 5 ms fade when a voice is
-  taken away, notes and control changes on exact frames, one-voice playing
-  with glide, a table of smoothed controls and a limiter at the end. It
-  depends on `cantrips` only. See `crates/cantrips-synth/README.md`.
-- A test that pins the output of `cantrips::synth`, which is unchanged.
-- `cantrips::eq`: an equaliser of 1 to 8 bands whose settings glide.
-- `cantrips::drive`: `Drive`, the rounded clipping of a guitar pedal, with
-  drive, tone and level that glide, and with little that folds back.
-- `cantrips::clip`: `Clip`, some frames of a recording with a level and fades,
-  and `Fade`, straight or with equal power. A clip can be cut anywhere, also inside a fade, and its parts
-  sound exactly like the whole.
-- `Pool::set_loop` and `Voice::set_loop`, which change or take away the loop of
-  a note while it sounds, without a jump.
-- `Pool::position` and `Voice::position`: where in its sound a note is.
-- `Loop::find`, which moves the end of a loop to where it is heard least and
-  sets the crossfade's shape.
-- `cantrips::reverb::Reverb`, a stereo reverb with a decay time, damping, a
-  pre-delay and a mix. Changed settings glide. Its sound is new and may still
-  change.
-- `cantrips::analysis`: `Activity`, the spans in which a recording sounds, and
-  `Energy`, how strong it is over time from 0 to 1.
-
 ### Fixed
 
 - `cantrips::synth`: its three squares are products now and no longer `powi`.
@@ -116,6 +105,12 @@
 - `StereoDelay`: feedback, damping and mix changed while it plays move to the
   new value over 480 frames, as `Gain` does. With unchanged settings every
   sample is the same as before.
+
+### Documentation
+
+- `cantrips::clip::Clip` says that a fade is at the clip's end, not at the
+  sound's, with an example: a clip that is set longer than its sound falls
+  over silence, and the sound stops at full level.
 
 ## 0.5.0
 

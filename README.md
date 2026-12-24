@@ -13,17 +13,18 @@ the open-source audio components its apps are built from, and it works on its ow
 
 ## Start
 
-You need [Rust](https://rustup.rs) 1.99.1 or later. On a new Linux machine, also install a C linker (`sudo apt install
-build-essential` on Ubuntu). Then, in your project's folder (`cargo new my-app` makes one):
+You need [Rust](https://rustup.rs) 1.99.1 or later. On Windows, its installer also offers the C++ build tools that it needs. On a new Linux
+machine, also install a C linker (`sudo apt install build-essential` on Ubuntu). Then, in your project's folder (`cargo new my-app` makes one):
 
 ```sh
-cargo add cantrips --git https://github.com/signalsandsorcery/cantrips-audio-dsp
+cargo add cantrips
 ```
 
-Releases are on [crates.io](https://crates.io/crates/cantrips): `cargo add cantrips`. This page describes the main branch, which can be ahead of the
-published version.
+This page describes version 0.6.0 ([crates.io](https://crates.io/crates/cantrips)). A heading that says "from 0.6.0" is about something that 0.5.0 does not
+have. To follow the main branch instead, which can be ahead of the published version, add
+`--git https://github.com/signalsandsorcery/cantrips-audio-dsp`.
 
-Each example below is a whole `src/main.rs`.
+Each example with a `main` is a whole `src/main.rs`. The others are the lines that matter; put them into a `main` of your own.
 
 ## Limit a buffer
 
@@ -90,7 +91,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 It has no ceiling, so peaks can get through while it reacts. Put the limiter after it if that matters.
 
-## Equalise a buffer
+## Equalise a buffer (from 0.6.0)
 
 ```rust
 use cantrips::biquad::{BiquadConfig, BiquadMode};
@@ -177,7 +178,7 @@ The tests include most of the EBU's synthetic test signals. EBU's own recordings
 "EBU Mode" compliance. On eight generated sounds at 44.1 and 48 kHz, loudness, range and true peak were within 0.1 of ffmpeg's
 figures.
 
-## Put a sound in a room
+## Put a sound in a room (from 0.6.0)
 
 **New:** the reverb's sound has not been judged by ear yet, and may still change.
 
@@ -205,7 +206,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **A longer decay is not louder.** Without damping, steady noise comes back as strong as it went in.
 - **Settings glide,** so they can change while it sounds. All memory is asked for in `new`.
 
-## Make one sound seem several
+## Make one sound seem several (from 0.6.0)
 
 **New:** the chorus has not been judged by ear yet, and may still change.
 
@@ -238,7 +239,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 `cantrips::delay::DelayLine` is the part underneath: a delay line that can be read between two frames, for your own
 flanger or vibrato.
 
-## Let the level go down and up
+## Let the level go down and up (from 0.6.0)
 
 **New:** the tremolo has not been judged by ear yet, and may still change.
 
@@ -268,7 +269,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **Nothing clicks.** The level takes at least 2 ms for a full swing, whatever the shape and whatever is turned.
 - **It is never louder than what comes in,** adds no delay and needs no memory beyond itself.
 
-## Put effects in a row
+## Put effects in a row (from 0.6.0)
 
 **New:** nobody has heard the rack yet, and it may still change.
 
@@ -315,7 +316,7 @@ delays its sound while its place fades.
 To hear the five, each on a sound of the synth kit, without it and with it:
 `cargo run --release -p cantrips-synth --example hear_effects -- <folder>` writes ten WAV files.
 
-## Analyse a recording
+## Analyse a recording (from 0.6.0)
 
 `cantrips::analysis` reads a whole recording ahead of time, so that something playing it later knows what is coming.
 
@@ -326,7 +327,7 @@ To hear the five, each on a sound of the synth kit, without it and with it:
 
 They measure level and loudness; they do not find a voice in a finished mix.
 
-## Slow down, change the pitch
+## Slow down, change the pitch (from 0.6.0)
 
 `cantrips::stretch` plays a recording from half to twice its speed, and up to an octave lower or higher, each without the
 other.
@@ -408,10 +409,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   aliasing and imaging stay below −80 dB for tones below 0.40 of the sound's rate, up to one octave up.
 - **Exact when it can be:** at the sound's own rate and pitch, at full level, a voice copies the samples bit for bit.
 - **No clicks:** notes start, stop, loop, glide and are stolen with short fades.
+- **`velocity` goes from 0 to 1.** Procession's notes count it up to 65,535, so divide: `f32::from(velocity) / 65_535.0`.
+- **`pan` turns one side down,** as `Balance` does. In the middle both sides have the full level, where `Pan` has -3 dB.
 - **On the audio thread** nothing allocates, locks or frees. A finished sound is kept until you call `collect_finished`
   elsewhere.
 
-## Play it by hand
+## Play it by hand (from 0.6.0)
 
 A quick tap can go down and up in the same block of audio. Its note would end where it begins, and nobody would hear it.
 `cantrips::held` keeps the keys and says when each note ends, at least 20 ms after it began:
@@ -431,7 +434,7 @@ for (note, frame) in held.over(768, 256) {
 
 It works with the sampler and with any instrument, and it asks for no memory.
 
-## Cut a recording into clips
+## Cut a recording into clips (from 0.6.0)
 
 `cantrips::clip::Clip` is some frames of a sound, a level, and a fade at each end: what an arranger places on its timeline
 and what a wave editor cuts a file into.
@@ -458,7 +461,7 @@ assert_eq!(whole, halves);
 - **`mix` keeps no state** and allocates nothing, so a player can jump into the middle of a fade.
 - It converts no sample rate, and nobody has judged its fades by ear yet.
 
-## Join one sound to another
+## Join one sound to another (from 0.6.0)
 
 Where a loop comes round, or one recording takes over from another, a plain cut clicks. `cantrips::join` lets the second
 sound come in while the first one goes:
@@ -479,7 +482,7 @@ assert_eq!(heard[700], -0.25);
 - **Two waves that are opposite to each other cancel out** in the middle of it. A held note can dip there for a few
   milliseconds.
 
-## Build your own synth
+## Build your own synth (from `cantrips-synth` 0.1.0)
 
 A second crate in this repository, [`cantrips-synth`](crates/cantrips-synth/README.md), is a kit for that: an
 oscillator, noise, a filter, an envelope, an LFO and a glide, and a frame that turns one voice into an instrument
@@ -545,7 +548,7 @@ instead, so every platform can give the same bits. Other platforms always use it
 
 ## Not planned
 
-Cantrips won't do routing. It has one small dual-oscillator MIDI synth, `cantrips::synth`, and the
+Cantrips won't do routing. It has one small dual-oscillator MIDI synth, `cantrips::synth` (from 0.6.0), and the
 parts to build your own in `cantrips-synth`; finished larger instruments belong in plug-ins.
 
 ## The Signals & Sorcery components
