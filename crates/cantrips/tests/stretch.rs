@@ -521,8 +521,14 @@ fn a_jump_and_a_changed_loop_make_no_click() {
 
 #[test]
 fn a_loop_set_ahead_of_its_end_changes_nothing_until_then() {
-    let sound = [music(60_000), music(60_000)];
-    for speed in [1.0, 0.75] {
+    // The last one is the same wave again and again where the loop is set, so many places look equally good there.
+    let mut wave = music(60_000);
+    let one = sine(400.0, 120);
+    for (n, x) in wave.iter_mut().enumerate().take(12_000) {
+        *x = one[n % 120];
+    }
+    for (left, speed) in [(music(60_000), 1.0), (music(60_000), 0.75), (wave, 1.0)] {
+        let sound = [left.clone(), left];
         let run = |repeat| {
             let mut stretch = Stretch::new(RATE);
             stretch.set_speed(speed);
@@ -534,6 +540,26 @@ fn a_loop_set_ahead_of_its_end_changes_nothing_until_then() {
         };
         assert!(run(None) == run(Some((2_000, 40_000))), "at {speed}");
     }
+}
+
+#[test]
+fn a_loop_that_ends_at_its_own_speed_goes_on_in_step() {
+    let sound = [sine(440.0, 96_000), sine(440.0, 96_000)];
+    // A loop that is cut where the tone is opposite to itself.
+    let (from, to) = (20_000, 20_000 + 55 * 109 + 55);
+    let mut quietest = f32::MAX;
+    for wait in (0..12_000).step_by(211) {
+        let mut stretch = Stretch::new(RATE);
+        stretch.set_loop(Some((from, to)));
+        stretch.start_at(from);
+        play(&mut stretch, &sound, 64, wait + 900);
+        stretch.set_loop(None);
+        let [heard, _] = play(&mut stretch, &sound, 64, 2_400);
+        let mean = heard.iter().map(|x| x.abs()).sum::<f32>() / 2_400.0;
+        quietest = quietest.min(mean);
+    }
+    // The tone itself has 0.318. Two waves out of step for a whole overlap would leave 0.256.
+    assert!(quietest > 0.28, "{quietest}");
 }
 
 #[test]
