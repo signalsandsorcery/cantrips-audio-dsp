@@ -64,6 +64,7 @@
 //!   48,000 Hz. At its own pitch a stereo sound at 48,000 Hz takes about 1 % of one core of a laptop, and an octave up 3 %.
 //!   The block in which a piece begins takes a tenth of a millisecond more than the others.
 
+use crate::join::{Join, smooth};
 use crate::sampler::Source;
 use crate::sampler::kernel::{PHASES, ROWS, TAPS};
 
@@ -87,8 +88,6 @@ const BEFORE_SECONDS: f64 = 0.010;
 const AFTER_SECONDS: f64 = 0.002;
 /// Weaker than this a change is not looked at, as a mean square.
 const FAINT: f64 = 1e-6;
-/// How long the end of a loop and its beginning are heard together, in seconds.
-const JOIN_SECONDS: f64 = 0.010;
 /// Frames before and after a place that are read for one frame at another pitch: the kernel's half, twice as wide when the
 /// pitch is an octave up.
 const AROUND: usize = TAPS;
@@ -109,7 +108,7 @@ const LANES: usize = 8;
 struct Path {
     repeat: Option<(usize, usize)>,
     /// Frames before the end of the loop in which its beginning comes in.
-    join: usize,
+    join: Join,
 }
 
 /// What is heard at a place: a frame of the sound, and near the end of a loop a second one with its gain.
@@ -134,11 +133,12 @@ impl Path {
         let frame = self.frame(place);
         let comes = self.repeat.and_then(|(from, to)| {
             let long = (to - from) as i64;
-            let join = (self.join as i64).min(long);
-            let into = frame - (to as i64 - join);
+            let join = self.join.within(to - from);
+            let before = to as i64 - frame;
             // Before the loop there may be a sound that has not come to it yet, and that is never joined.
-            (into >= 0 && frame < to as i64)
-                .then(|| (frame - long, fade((into as f32 + 0.5) / join as f32)))
+            (1..=join.frames() as i64)
+                .contains(&before)
+                .then(|| (frame - long, join.gain(before)))
         });
         Tap { frame, comes }
     }
@@ -236,12 +236,6 @@ fn sum_of_products(a: &[f32], b: &[f32]) -> f32 {
 /// A sample that can be calculated with.
 fn clean(x: f32) -> f32 {
     if x.is_finite() { x } else { 0.0 }
-}
-
-/// How far a sound has come in, from 0 to 1, when `x` of its fade is over. It starts and ends flat, and with the one that goes
-/// out it adds up to 1.
-fn fade(x: f32) -> f32 {
-    x * x * (3.0 - 2.0 * x)
 }
 
 /// Finds the attacks in a part of the sound. It looks at the sound alone and remembers nothing, so an attack is always found
@@ -386,12 +380,12 @@ impl Stretch {
         let room = |frames: usize| vec![0.0f32; frames];
         let path = Path {
             repeat: None,
-            join: (JOIN_SECONDS * rate).round() as usize,
+            join: Join::new(sample_rate.clamp(8_000, 192_000)),
         };
         Stretch {
             half,
             reach,
-            rise: (0..half).map(|n| fade(n as f32 / half as f32)).collect(),
+            rise: (0..half).map(|n| smooth(n as f32 / half as f32)).collect(),
             old: [room(half), room(half)],
             new: [room(half), room(half)],
             search: Search {

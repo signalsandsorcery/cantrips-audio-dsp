@@ -9,6 +9,9 @@
   change while it plays. It can jump, and repeat a passage whose end it joins
   to its beginning. Attacks are heard once and at their time. Its memory is
   fixed, and playing allocates nothing.
+- `cantrips::join`: `Join` lets one sound come in for another in the 10 ms
+  before a cut, so there is no click and a note on the cut keeps its attack.
+  `Stretch` joins its loops with it.
 - `cantrips-synth`: `Instrument::without_limiter`, for an app that adds
   several instruments up and limits the sum. Such an instrument sounds the
   same, bit for bit, where the limiter had nothing to do.

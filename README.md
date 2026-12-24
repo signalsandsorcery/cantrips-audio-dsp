@@ -2,12 +2,12 @@
 
 # Cantrips
 
-**Small audio processors that work on plain buffers: gain, pan, meters, an equaliser, a drive, a compressor, a limiter, a sampler and clips of a recording. A second crate is a kit for building a synthesizer.**
+**Small audio processors that work on plain buffers: gain, pan, meters, an equaliser, a drive, a compressor, a limiter, a sampler, clips of a recording, and a time-stretch. A second crate is a kit for building a synthesizer.**
 
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, sample playback and clips. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
+**Status** · Early implementation (workspace 0.6.0). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -328,6 +328,27 @@ assert_eq!(whole, halves);
 - **`mix` keeps no state** and allocates nothing, so a player can jump into the middle of a fade.
 - It converts no sample rate, and nobody has judged its fades by ear yet.
 
+## Join one sound to another
+
+Where a loop comes round, or one recording takes over from another, a plain cut clicks. `cantrips::join` lets the second
+sound come in while the first one goes:
+
+```rust
+use cantrips::join::Join;
+
+let (goes, comes, cut) = (vec![0.5f32; 1_000], vec![-0.25f32; 1_000], 700);
+let join = Join::new(48_000); // 10 ms
+let heard: Vec<f32> = (0..1_000)
+    .map(|n| join.mix(goes[n], comes[n], cut - n as i64))
+    .collect();
+assert_eq!(heard[700], -0.25);
+```
+
+- **It is over when the cut comes,** so a note that begins there keeps its attack.
+- **A sound that is joined to itself does not change,** bit for bit.
+- **Two waves that are opposite to each other cancel out** in the middle of it. A held note can dip there for a few
+  milliseconds.
+
 ## Build your own synth
 
 A second crate in this repository, [`cantrips-synth`](crates/cantrips-synth/README.md), is a kit for that: an
@@ -391,7 +412,7 @@ instead, so every platform can give the same bits. Other platforms always use it
 
 ## Not planned
 
-Cantrips won't do time-stretching or routing. It has one small dual-oscillator MIDI synth, `cantrips::synth`, and the
+Cantrips won't do routing. It has one small dual-oscillator MIDI synth, `cantrips::synth`, and the
 parts to build your own in `cantrips-synth`; finished larger instruments belong in plug-ins.
 
 ## The Signals & Sorcery components
