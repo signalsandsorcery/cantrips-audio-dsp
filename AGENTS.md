@@ -1,6 +1,6 @@
 # Notes for agents and contributors
 
-Small audio processors over plain buffers: gain, pan, meters, filters, compressor, limiter and sampler. One crate, `cantrips`.
+Small audio processors over plain buffers: gain, pan, meters, filters, compressor, limiter and sampler. Two crates: `cantrips`, and `cantrips-synth`, a kit for building a synthesizer, which depends on `cantrips` only.
 
 Read [README.md](README.md) first: it says what exists today and what is planned. Do not use or document a planned API.
 

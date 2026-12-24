@@ -1,0 +1,20 @@
+[package]
+name = "cantrips-synth"
+description = "A kit for building a synthesizer: you write one voice, the kit makes it an instrument. Oscillator, noise, filter, envelope, LFO, glide, and a frame that plays chords without clicks"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["audio", "dsp", "synthesizer", "oscillator", "filter"]
+categories.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[features]
+# The same maths on every platform, so each one gives the same bits. See `cantrips`.
+portable-math = ["cantrips/portable-math"]
+
+[dependencies]
+cantrips = { path = "../cantrips", version = "0.5.0" }

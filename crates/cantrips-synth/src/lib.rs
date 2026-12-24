@@ -1,0 +1,58 @@
+//! A kit for building a synthesizer. **You write one voice. The kit makes it an instrument.**
+//!
+//! The parts each work alone, one sample at a time with `tick` or on a whole block with `process`. Both give
+//! the same bits.
+//!
+//! - [`Oscillator`]: sine, triangle, saw and pulse, with clean high notes.
+//! - [`Noise`]: white noise that repeats from its seed.
+//! - [`Filter`]: low, band and high pass with cutoff and resonance. It may be moved at every sample.
+//! - [`Envelope`]: attack, decay, sustain, release.
+//! - [`Lfo`]: a slow wave that moves other things.
+//! - [`Glide`]: a value that reaches its target in a set time.
+//! - [`hz`] and [`ratio`]: from keys and semitones to frequencies.
+//!
+//! The frame turns one [`Voice`], written by you, into an [`Instrument`]:
+//!
+//! - chords of up to 16 notes, or one voice with glide ([`Mode`]);
+//! - when all voices are in use, a note is taken away without a click;
+//! - notes start and end, and controls begin to change, on the exact frame;
+//! - every control of your table ([`Param`]) moves smoothly to a new value;
+//! - a limiter is always last.
+//!
+//! Nothing allocates, locks or waits after `new`. The output does not depend on the block size. A value from
+//! outside that is not a number is ignored or becomes silence.
+#![deny(unsafe_code)]
+#![warn(missing_docs)]
+
+mod envelope;
+mod filter;
+mod glide;
+mod instrument;
+mod lfo;
+mod noise;
+mod oscillator;
+mod param;
+mod pitch;
+
+pub use cantrips::sampler::NoteId;
+pub use envelope::Envelope;
+pub use filter::{Filter, FilterMode};
+pub use glide::Glide;
+pub use instrument::{Instrument, Mode, Playing, Voice};
+pub use lfo::{Lfo, LfoShape};
+pub use noise::Noise;
+pub use oscillator::{Oscillator, Shape};
+pub use param::{Curve, Param, Params, Unit};
+pub use pitch::{hz, ratio};
+
+/// The lowest and the highest sample rate a part accepts. Other rates are brought into this range.
+pub(crate) const RATES: (u32, u32) = (8_000, 192_000);
+
+/// The sample rate a part works at, as a number to calculate with.
+pub(crate) fn rate_in_range(rate: u32) -> f32 {
+    rate.clamp(RATES.0, RATES.1) as f32
+}
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

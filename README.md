@@ -245,6 +245,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **On the audio thread** nothing allocates, locks or frees. A finished sound is kept until you call `collect_finished`
   elsewhere.
 
+## Build your own synth
+
+A second crate in this repository, [`cantrips-synth`](crates/cantrips-synth/README.md), is a kit for that: an
+oscillator, noise, a filter, an envelope, an LFO and a glide, and a frame that turns one voice into an instrument
+with chords, clean voice stealing, notes on exact frames, smoothed controls and a limiter at the end. You write
+what one note sounds like. Its README has a whole synth in one file and a tutorial in five small programs. It is
+new, is not on crates.io yet, and nobody has judged its sound by ear.
+
 ## Try it in a browser
 
 [`crates/cantrips/examples/web`](crates/cantrips/examples/web) is a page that runs the compressor and the limiter in an
@@ -300,8 +308,8 @@ instead, so every platform can give the same bits. Other platforms always use it
 
 ## Not planned
 
-Cantrips won't do time-stretching or routing. It has one small dual-oscillator MIDI synth, `cantrips::synth`; larger
-instruments belong in plug-ins.
+Cantrips won't do time-stretching or routing. It has one small dual-oscillator MIDI synth, `cantrips::synth`, and the
+parts to build your own in `cantrips-synth`; finished larger instruments belong in plug-ins.
 
 ## The Signals & Sorcery components
 

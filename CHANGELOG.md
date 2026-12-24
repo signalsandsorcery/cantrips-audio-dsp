@@ -4,11 +4,25 @@
 
 ### Added
 
+- A new crate, `cantrips-synth` 0.1.0: a kit for building a synthesizer. Its
+  parts are `Oscillator` (sine, triangle, saw and pulse with rounded jumps
+  and corners), `Noise`, `Filter` (a state variable filter: low, band and
+  high), `Envelope`, `Lfo` and `Glide`. Its frame, `Instrument`, turns one
+  `Voice` into an instrument: up to 16 notes, a 5 ms fade when a voice is
+  taken away, notes and control changes on exact frames, one-voice playing
+  with glide, a table of smoothed controls and a limiter at the end. It
+  depends on `cantrips` only. See `crates/cantrips-synth/README.md`. It is not on crates.io yet.
+- A test that pins the output of `cantrips::synth`, which is unchanged.
 - `cantrips::analysis`: `Activity`, the spans in which a recording sounds, and
   `Energy`, how strong it is over time from 0 to 1.
 
 ### Fixed
 
+- `cantrips::synth`: its three squares are products now and no longer `powi`.
+  In an unoptimized build for Windows `powi` is a call into the system's
+  maths library, and the samples were not the same bits as on other systems.
+  There they can change by less than can be heard. On macOS and Linux every
+  sample is the same as before.
 - `StereoDelay`: a delay time changed while it plays no longer jumps. The old
   time fades into the new one over 512 frames, and a change during a fade
   follows it. Before the first sample and after `reset` a new time holds at
