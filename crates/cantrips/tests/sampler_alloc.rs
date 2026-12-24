@@ -210,6 +210,9 @@ fn audio_thread_calls_neither_allocate_nor_drop() {
                 1 => {
                     let _ = pool.set_bend(id, 7.0, 20.0);
                 }
+                2 if round % 10 == 2 => {
+                    let _ = pool.set_loop(id, (round % 20 == 2).then_some(looped));
+                }
                 2 => pool.all_notes_off(),
                 3 if round % 15 == 3 => pool.all_sound_off(),
                 _ => {}
@@ -226,6 +229,7 @@ fn audio_thread_calls_neither_allocate_nor_drop() {
             let _ = pool.process(&mut [&mut l[..10], &mut r[..9]]); // an error
             let _ = pool.process(&mut [&mut l[..]]); // an error
             let _ = (pool.active_voices(), pool.is_sounding(id), pool.capacity());
+            let _ = pool.position(id);
             if round % 20 == 19 {
                 let _ = pool.drain_finished(|s| drained.push(s));
             }
@@ -256,6 +260,7 @@ fn audio_thread_calls_neither_allocate_nor_drop() {
                 started += 1;
             }
             voice.set_bend(3.0, 10.0);
+            voice.set_loop(Some(looped));
             voice.release(20);
             if k % 4 == 3 {
                 voice.fade_out(5);
@@ -264,7 +269,7 @@ fn audio_thread_calls_neither_allocate_nor_drop() {
                 .process(&mut [&mut l[..128], &mut r[..128]])
                 .expect("process");
             voice.mix(&mut [&mut l[..64], &mut r[..64]]).expect("mix");
-            let _ = (voice.state(), voice.level());
+            let _ = (voice.state(), voice.level(), voice.position());
             if k % 6 == 5 {
                 let _ = voice.drain_finished(|s| drained.push(s));
             }

@@ -2,7 +2,7 @@
 //! sources that must not be dropped on the audio thread.
 
 use super::envelope::ms_to_frames;
-use super::note::{Note, SamplerConfig, setting};
+use super::note::{Loop, Note, SamplerConfig, setting};
 use super::outcome::{Allocation, NoteId, NoteOn, Rejected, SamplerError};
 use super::player::{Phase, Player, Prepared, prepare};
 use super::source::Source;
@@ -153,6 +153,36 @@ impl<S: Source> Voice<S> {
         }
         let frames = ms_to_frames(setting(glide_ms, 0.0, 0.0, 10_000.0), self.rate);
         self.players[self.cur].set_bend(f64::from(semitones), frames);
+    }
+
+    /// Changes the loop of the note while it sounds. `None` takes it away, and
+    /// the note plays on to the end of its region.
+    ///
+    /// - The change is heard from at most 94 sound frames ahead of the play
+    ///   position. Where the sound would jump, the old and the new are
+    ///   crossfaded over the steal fade, in the new loop's shape.
+    /// - A note already past the new loop's end goes on inside the loop, at the
+    ///   same place of a pass as if it had always looped there. A released note
+    ///   with [`LoopMode::WhileHeld`](super::LoopMode::WhileHeld) does not go
+    ///   back.
+    /// - A change during the crossfade of an earlier one follows it. Of several,
+    ///   the last one counts.
+    /// - One-shots ignore it.
+    ///
+    /// Nothing is allocated.
+    pub fn set_loop(&mut self, looping: Option<Loop>) {
+        let cross = self.steal_frames();
+        self.players[self.cur].set_loop(looping, cross);
+    }
+
+    /// Where in the sound the note is: the place of the next output frame, in
+    /// frames of the sound, with its fraction. `None` if no note is pending or
+    /// sounding.
+    ///
+    /// Inside a crossfade it is the place at the loop's end, and after a change
+    /// of the loop the place in the new one.
+    pub fn position(&self) -> Option<f64> {
+        self.players[self.cur].position()
     }
 
     /// Changes the fade settings for later fades and notes.

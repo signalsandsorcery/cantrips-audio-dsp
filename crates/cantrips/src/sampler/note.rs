@@ -1,5 +1,7 @@
 //! Note settings and fade settings.
 
+use super::source::Source;
+
 /// Brings a setting into `lo..=hi`. NaN gives `default`.
 pub(crate) fn setting(x: f32, default: f32, lo: f32, hi: f32) -> f32 {
     if x.is_nan() { default } else { x.clamp(lo, hi) }
@@ -159,6 +161,86 @@ pub struct Loop {
     pub shape: CrossfadeShape,
     /// When the loop runs.
     pub mode: LoopMode,
+}
+
+/// How much of the wave [`Loop::find`] compares, in frames.
+const FIND_WINDOW: usize = 1_024;
+
+impl Loop {
+    /// This loop with its end where it is heard least: where the wave before it
+    /// looks most like the wave before the start, at most `reach` frames from
+    /// where it is and inside `region`. The shape becomes
+    /// [`CrossfadeShape::EqualGain`] if the two waves are alike there, and
+    /// [`CrossfadeShape::EqualPower`] if they are not.
+    ///
+    /// A `reach` of one wave of the sound's lowest tone is enough: 30 ms finds
+    /// a loop for tones from 34 Hz up. Of places that are as good, the nearest
+    /// is taken. The start, the crossfade and the mode stay. A loop that is
+    /// empty or outside the region comes back unchanged.
+    ///
+    /// It compares 1024 frames at each place, so it is not for the audio thread.
+    ///
+    /// ```
+    /// use cantrips::sampler::{CrossfadeShape, Loop, LoopMode, Region};
+    /// // A tone of 100 frames a wave.
+    /// let wave = |n: usize| (n as f32 * std::f32::consts::TAU / 100.0).sin();
+    /// let tone: Vec<f32> = (0..48_000).map(wave).collect();
+    /// let rough = Loop {
+    ///     start: 10_000,
+    ///     end: 30_037,
+    ///     crossfade: 480,
+    ///     shape: CrossfadeShape::EqualPower,
+    ///     mode: LoopMode::Always,
+    /// };
+    /// let found = rough.find(&tone[..], Region::WHOLE, 1_440);
+    /// assert_eq!((found.end, found.shape), (30_000, CrossfadeShape::EqualGain));
+    /// ```
+    #[must_use]
+    pub fn find<S: Source + ?Sized>(self, source: &S, region: Region, reach: usize) -> Loop {
+        let frames = source.frames();
+        let last = region.end.unwrap_or(frames).min(frames);
+        if self.start < region.start || self.start >= self.end || self.end > last {
+            return self;
+        }
+        let first = self.end.saturating_sub(reach).max(self.start + 1);
+        let last = self.end.saturating_add(reach).min(last);
+        // The way costs a little, so that the nearest of equal places wins.
+        let score = |end: usize| {
+            let way = end.abs_diff(self.end) as f64 / reach.max(1) as f64;
+            likeness(source, self.start, end, FIND_WINDOW) - 0.001 * way
+        };
+        let best = (first..=last).max_by(|a, b| score(*a).total_cmp(&score(*b)));
+        let end = best.unwrap_or(self.end);
+        let window = self.crossfade.clamp(64, FIND_WINDOW);
+        Loop {
+            end,
+            shape: if likeness(source, self.start, end, window) > 0.5 {
+                CrossfadeShape::EqualGain
+            } else {
+                CrossfadeShape::EqualPower
+            },
+            ..self
+        }
+    }
+}
+
+/// How much the wave before frame `a` looks like the wave before frame `b`: 1
+/// if it is the same, 0 if they have nothing in common, and less than 0 if one
+/// is the other upside down. Two silences are the same.
+fn likeness<S: Source + ?Sized>(source: &S, a: usize, b: usize, window: usize) -> f64 {
+    let window = window.min(a).min(b);
+    let (mut both, mut each) = (0.0, 0.0);
+    for channel in (0..source.channel_count()).filter_map(|c| source.channel(c)) {
+        let before = |at: usize| channel.get(at - window..at).unwrap_or_default();
+        for (x, y) in before(a).iter().zip(before(b)) {
+            let (x, y) = (f64::from(*x), f64::from(*y));
+            if x.is_finite() && y.is_finite() {
+                both += 2.0 * x * y;
+                each += x * x + y * y;
+            }
+        }
+    }
+    if each > 0.0 { both / each } else { 1.0 }
 }
 
 /// Everything about one note. A NaN field takes its value from

@@ -47,7 +47,7 @@ use core::f64::consts::LOG10_2;
 
 use super::envelope::{Env, EnvParams, ms_to_frames};
 use super::kernel::{BAND_FX, BANDS, PRE, PRE_TAPS, ROWS, TAPS};
-use super::note::{CrossfadeShape, Interpolation, LoopMode, Note, SamplerConfig, setting};
+use super::note::{CrossfadeShape, Interpolation, Loop, LoopMode, Note, SamplerConfig, setting};
 use super::outcome::{NoteId, SamplerError};
 use super::source::Source;
 
@@ -287,6 +287,41 @@ struct LoopGeom {
     always: bool,
 }
 
+impl LoopGeom {
+    /// A loop within the region `start..end`, whose end fade starts at region
+    /// frame `fs`. Also returns where the end fade starts with this loop.
+    /// `None` if nothing is left of the loop.
+    fn new(l: &Loop, start: usize, end: usize, fs: u64) -> Option<(LoopGeom, u64)> {
+        let ls = (l.start.clamp(start, end) - start) as u64;
+        let le = (l.end.clamp(start, end) - start) as u64;
+        if le <= ls {
+            return None;
+        }
+        // The crossfade reads the frames before the loop start in the sound.
+        let x = (l.crossfade as u64).min(le - ls).min(start as u64 + ls);
+        let fs = fs.max(ls);
+        let geom = LoopGeom {
+            ls,
+            le,
+            x,
+            cd: (le - x).min(fs),
+            shape: l.shape,
+            always: l.mode == LoopMode::Always,
+        };
+        Some((geom, fs))
+    }
+}
+
+/// The gains of a crossfade at `t` in [0, 1]: of what goes, and of what
+/// comes.
+#[inline(always)]
+fn cross(shape: CrossfadeShape, t: f32) -> (f32, f32) {
+    match shape {
+        CrossfadeShape::EqualGain => (1.0 - t, t),
+        CrossfadeShape::EqualPower => (sin_half_pi(1.0 - t), sin_half_pi(t)),
+    }
+}
+
 /// The stream generator.
 ///
 /// `c` is the content cursor in region frames. `w` is the virtual index of
@@ -300,8 +335,12 @@ struct Stream {
     fade_in: u64,
     /// Start of the end fade (equal to `len` for none).
     fs: u64,
+    /// The same without a loop.
+    plain_fs: u64,
     c: u64,
     w: u64,
+    /// The virtual index of the first wrap of this loop.
+    turn: Option<u64>,
     /// This pass has made its loop decision.
     decided: bool,
     /// This pass will wrap at the loop end.
@@ -321,8 +360,10 @@ impl Stream {
         lp: None,
         fade_in: 0,
         fs: 0,
+        plain_fs: 0,
         c: 0,
         w: 0,
+        turn: None,
         decided: false,
         looping: false,
         exited: false,
@@ -348,6 +389,7 @@ impl Stream {
                 }
                 if self.looping && self.c == g.le {
                     self.c = g.ls;
+                    self.turn = self.turn.or(Some(self.w));
                     self.decided = false;
                     self.looping = false;
                     continue;
@@ -358,13 +400,6 @@ impl Stream {
         if self.end_w.is_none() && self.c >= self.len && self.straight() {
             self.end_w = Some(self.w - (self.c - self.len));
         }
-    }
-
-    /// The refill for read position `i`: kept out of line so that the
-    /// per-frame loops stay small.
-    #[inline(never)]
-    fn refill(&mut self, ring: &mut Ring, src: &Src<'_>, i: u64, back: u64) {
-        self.fill(ring, src, i.saturating_sub(back), i + LEAD + 1);
     }
 
     /// Makes frames so that every frame in `lo..hi` is in the ring.
@@ -430,7 +465,33 @@ impl Stream {
 
     /// Makes one frame with crossfade and edge-fade gains.
     fn slow(&mut self, ring: &mut Ring, src: &Src<'_>) {
+        let made = self.make(src);
+        self.write(ring, src, made);
+    }
+
+    /// Puts the frame that was made last into the ring.
+    fn write(&mut self, ring: &mut Ring, src: &Src<'_>, (v0, v1): (f32, f32)) {
+        // A gain times a quiet sample can be subnormal; keep it out of the ring.
+        let (a, mut tiny) = clean_tiny(v0);
+        ring.put(0, self.w - 1, a);
+        if src.stereo {
+            let (b, t) = clean_tiny(v1);
+            ring.put(1, self.w - 1, b);
+            tiny |= t;
+        }
+        if tiny {
+            self.tiny_end = self.w;
+        }
+    }
+
+    /// The next frame, with its gains. Past the content it is 0.
+    fn make(&mut self, src: &Src<'_>) -> (f32, f32) {
         let c = self.c;
+        if c >= self.len {
+            self.c = c.saturating_add(1);
+            self.w += 1;
+            return (0.0, 0.0);
+        }
         let idx = self.base + c as usize;
         let mut v0 = sample(src.c0, idx);
         let mut v1 = if src.stereo { sample(src.c1, idx) } else { 0.0 };
@@ -441,10 +502,7 @@ impl Stream {
         {
             let j = c - (g.le - g.x);
             let t = (j + 1) as f32 / (g.x + 1) as f32;
-            let (gout, gin) = match g.shape {
-                CrossfadeShape::EqualGain => (1.0 - t, t),
-                CrossfadeShape::EqualPower => (sin_half_pi(1.0 - t), sin_half_pi(t)),
-            };
+            let (gout, gin) = cross(g.shape, t);
             let other = idx
                 .checked_sub((g.le - g.ls) as usize)
                 .unwrap_or(usize::MAX);
@@ -460,19 +518,32 @@ impl Stream {
         if self.w < self.fade_in {
             gain *= smooth((self.w + 1) as f32 / (self.fade_in + 1) as f32);
         }
-        // A gain times a quiet sample can be subnormal; keep it out of the ring.
-        let (a, mut tiny) = clean_tiny(v0 * gain);
-        ring.put(0, self.w, a);
-        if src.stereo {
-            let (b, t) = clean_tiny(v1 * gain);
-            ring.put(1, self.w, b);
-            tiny |= t;
-        }
         self.c += 1;
         self.w += 1;
-        if tiny {
-            self.tiny_end = self.w;
+        (v0 * gain, v1 * gain)
+    }
+
+    /// Whether the frame at the cursor gets a gain from a crossfade or from
+    /// the end fade.
+    fn shaped(&self) -> bool {
+        let crossing = |g: LoopGeom| self.looping && g.x > 0 && self.c >= g.le - g.x;
+        self.lp.is_some_and(crossing) || (self.straight() && self.c >= self.fs)
+    }
+
+    /// The region frame that virtual frame `i` was made from. `i` is at most
+    /// the next frame made.
+    fn place(&self, i: u64) -> u64 {
+        let (Some(g), Some(turn)) = (self.lp, self.turn) else {
+            return (self.c + i).saturating_sub(self.w);
+        };
+        if i < turn {
+            // The first pass, before the loop turned back.
+            return (g.le + i).saturating_sub(turn);
         }
+        // Back from the cursor, by whole passes where that is before the loop.
+        let period = g.le - g.ls;
+        let short = (g.ls + self.w).saturating_sub(self.c + i);
+        (self.c + i + short.div_ceil(period) * period).saturating_sub(self.w)
     }
 
     /// Advances `k` frames without making them, taking every decision and
@@ -511,6 +582,140 @@ impl Stream {
                 k -= whole;
             }
         }
+    }
+}
+
+/// The stream of a note, with a change of its loop.
+///
+/// A new loop is a second generator that starts where the first one is, or at
+/// the same place of the loop's pass if the first one is already past the
+/// loop. If either has a gain at that frame, or the place is another, the two
+/// are crossfaded.
+#[derive(Clone, Copy, Debug)]
+struct Tape {
+    now: Stream,
+    /// The generator before the last change.
+    old: Stream,
+    /// The virtual index of the first frame that is not from `old` alone.
+    since: u64,
+    /// Frames of the crossfade, and how many are left.
+    cross: u64,
+    left: u64,
+    /// The loop to take up when the crossfade has ended, and the length of
+    /// that change's own crossfade.
+    next: Option<(Option<Loop>, u64)>,
+}
+
+impl Tape {
+    const EMPTY: Tape = Tape::new(Stream::EMPTY);
+
+    const fn new(stream: Stream) -> Tape {
+        Tape {
+            now: stream,
+            old: stream,
+            since: 0,
+            cross: 0,
+            left: 0,
+            next: None,
+        }
+    }
+
+    /// Changes the loop from the next frame made on, or after the crossfade
+    /// of an earlier change.
+    fn set_loop(&mut self, l: Option<Loop>, cross: u64, released: bool) {
+        if self.left > 0 {
+            self.next = Some((l, cross));
+        } else {
+            self.change(l, cross, released);
+        }
+    }
+
+    fn change(&mut self, l: Option<Loop>, cross: u64, released: bool) {
+        let old = self.now;
+        if old.c >= old.len {
+            // Everything of this note has been made.
+            return;
+        }
+        let end = old.base + old.len as usize;
+        let geom = l.and_then(|l| LoopGeom::new(&l, old.base, end, old.plain_fs));
+        let mut new = Stream {
+            lp: geom.map(|(g, _)| g),
+            fs: geom.map_or(old.plain_fs, |(_, fs)| fs),
+            turn: None,
+            decided: false,
+            looping: false,
+            exited: false,
+            end_w: None,
+            ..old
+        };
+        if let Some(g) = new.lp
+            && new.c >= g.cd
+        {
+            if g.always || !released {
+                if new.c >= g.le {
+                    new.c = g.ls + (new.c - g.ls) % (g.le - g.ls);
+                }
+                // Past the place of the decision, this pass will wrap.
+                new.decided = new.c >= g.cd;
+                new.looping = new.decided;
+            } else {
+                new.exited = true;
+            }
+        }
+        let jumps = new.c != old.c || old.shaped() || new.shaped();
+        *self = Tape {
+            now: new,
+            old,
+            since: new.w,
+            cross,
+            left: if jumps { cross } else { 0 },
+            next: None,
+        };
+    }
+
+    /// The refill for read position `i`: kept out of line so that the
+    /// per-frame loops stay small.
+    #[inline(never)]
+    fn refill(&mut self, ring: &mut Ring, src: &Src<'_>, i: u64, back: u64) {
+        let (lo, hi) = (i.saturating_sub(back), i + LEAD + 1);
+        while self.left > 0 && self.now.w < hi {
+            self.step(ring, src, lo);
+            if self.left == 0
+                && let Some((l, cross)) = self.next.take()
+            {
+                self.change(l, cross, src.released);
+            }
+        }
+        if self.now.w < hi {
+            self.now.fill(ring, src, lo, hi);
+        }
+    }
+
+    /// One frame of the crossfade, or all frames below `lo` without making
+    /// them.
+    fn step(&mut self, ring: &mut Ring, src: &Src<'_>, lo: u64) {
+        if self.now.w < lo {
+            let k = (lo - self.now.w).min(self.left);
+            self.now.skip(k, src.released);
+            self.old.skip(k, src.released);
+            self.left -= k;
+            return;
+        }
+        self.now.events(src.released);
+        self.old.events(src.released);
+        let shape = self.now.lp.map_or(CrossfadeShape::EqualGain, |g| g.shape);
+        let done = self.cross - self.left;
+        let (gout, gin) = cross(shape, (done + 1) as f32 / (self.cross + 1) as f32);
+        let (a, b) = (self.old.make(src), self.now.make(src));
+        let mixed = (a.0 * gout + b.0 * gin, a.1 * gout + b.1 * gin);
+        self.now.write(ring, src, mixed);
+        self.left -= 1;
+    }
+
+    /// The frame of the sound that virtual frame `i` was made from.
+    fn place(&self, i: u64) -> u64 {
+        let stream = if i < self.since { &self.old } else { &self.now };
+        stream.base as u64 + stream.place(i).min(stream.len)
     }
 }
 
@@ -659,7 +864,7 @@ impl Motion {
 
 /// The parts of a note that `run` works on.
 struct Engine {
-    stream: Stream,
+    stream: Tape,
     motion: Motion,
     ring: Ring,
     pre: Pre,
@@ -868,7 +1073,7 @@ fn pre_sinc<const STEREO: bool>(pre: &Pre, i: u64, frac: u32, co: &mut Coefs) ->
 #[inline(never)]
 fn pre_update<const STEREO: bool>(
     pre: &mut Pre,
-    st: &mut Stream,
+    st: &mut Tape,
     ring: &mut Ring,
     src: &Src<'_>,
     pitch: &Pitch,
@@ -885,13 +1090,13 @@ fn pre_update<const STEREO: bool>(
         return;
     };
     let hi = i + PRE_HI;
-    if st.w < i + PRE_RAW {
+    if st.now.w < i + PRE_RAW {
         st.refill(ring, src, i, FILL_BACK);
     }
     pre.band = need;
     let row: &[f32; PRE_TAPS] = &PRE[need];
     // A raw window reaches back 31 frames from its centre, at bb − BIAS.
-    let tiny = st.tiny_end + BIAS + 31;
+    let tiny = st.now.tiny_end + BIAS + 31;
     let [p0, p1] = &mut pre.buf;
     for bb in start..hi {
         let first = bb.wrapping_sub(BIAS + 31);
@@ -939,10 +1144,10 @@ fn run<const STEREO: bool, const SINC: bool, G: Gain>(
         let mut k = 0;
         while k < n {
             let i = mo.ipos;
-            if st.w <= i + reach {
+            if st.now.w <= i + reach {
                 st.refill(ring, src, i, back);
             }
-            let m = ((st.w - reach - i) as usize).min(n - k);
+            let m = ((st.now.w - reach - i) as usize).min(n - k);
             let s = Ring::slot(i);
             let x0 = ring.buf[0].get(s..s + m).unwrap_or(&[]);
             let x1 = if STEREO {
@@ -975,7 +1180,7 @@ fn run<const STEREO: bool, const SINC: bool, G: Gain>(
             if SINC {
                 pre.recheck = true;
             }
-            if st.w <= i + reach {
+            if st.now.w <= i + reach {
                 st.refill(ring, src, i, back);
             }
             if mo.on_frame() {
@@ -983,10 +1188,10 @@ fn run<const STEREO: bool, const SINC: bool, G: Gain>(
                 let xl = ring.get(0, i);
                 (xl, if STEREO { ring.get(1, i) } else { xl })
             } else if SINC {
-                let flush = i.saturating_sub(SINC_BACK) < st.tiny_end;
+                let flush = i.saturating_sub(SINC_BACK) < st.now.tiny_end;
                 sinc::<STEREO>(ring, i, mo, flush, &mut co)
             } else {
-                linear::<STEREO>(ring, i, mo.frac, i < st.tiny_end)
+                linear::<STEREO>(ring, i, mo.frac, i < st.now.tiny_end)
             }
         };
         let (gl, gr) = g.at(k);
@@ -1074,29 +1279,10 @@ pub(crate) fn prepare<S: Source + ?Sized>(
         .max((edge_out as f64 * pitch.step).ceil() as u64)
         .min(len);
     let fade_in = if start > 0 { edge } else { 0 };
-    let mut fs = if end < frames { len - edge } else { len };
+    let plain_fs = if end < frames { len - edge } else { len };
 
-    let mut lp = None;
-    if !note.one_shot
-        && let Some(l) = note.looping
-    {
-        let ls = (l.start.clamp(start, end) - start) as u64;
-        let le = (l.end.clamp(start, end) - start) as u64;
-        if le > ls {
-            // The crossfade reads the frames before the loop start in the sound.
-            let x = (l.crossfade as u64).min(le - ls).min(start as u64 + ls);
-            fs = fs.max(ls);
-            let cd = (le - x).min(fs);
-            lp = Some(LoopGeom {
-                ls,
-                le,
-                x,
-                cd,
-                shape: l.shape,
-                always: l.mode == LoopMode::Always,
-            });
-        }
-    }
+    let looping = note.looping.filter(|_| !note.one_shot);
+    let geom = looping.and_then(|l| LoopGeom::new(&l, start, end, plain_fs));
 
     let amp = note.velocity_curve.gain(note.velocity) * setting(note.gain, 1.0, 0.0, 4.0);
     let pan = setting(note.pan, 0.0, -1.0, 1.0);
@@ -1105,11 +1291,13 @@ pub(crate) fn prepare<S: Source + ?Sized>(
         stream: Stream {
             base: start,
             len,
-            lp,
+            lp: geom.map(|(g, _)| g),
             fade_in,
-            fs,
+            fs: geom.map_or(plain_fs, |(_, fs)| fs),
+            plain_fs,
             c: 0,
             w: 0,
+            turn: None,
             decided: false,
             looping: false,
             exited: false,
@@ -1189,7 +1377,7 @@ impl<S> Player<S> {
         amp_r: 0.0,
         env: Env::IDLE,
         eng: Engine {
-            stream: Stream::EMPTY,
+            stream: Tape::EMPTY,
             motion: Motion {
                 ipos: 0,
                 frac: 0,
@@ -1277,7 +1465,7 @@ impl<S> Player<S> {
             frac: 0,
             pitch: p.pitch,
         };
-        self.eng.stream = p.stream;
+        self.eng.stream = Tape::new(p.stream);
         self.eng.ring = Ring::ZERO;
         // Every prefiltered frame is made before it is read, so the buffer
         // needs no clearing.
@@ -1322,6 +1510,24 @@ impl<S> Player<S> {
         }
     }
 
+    /// Changes the loop, with a crossfade of `cross` output frames if the
+    /// sound would jump. One-shots ignore it.
+    pub(crate) fn set_loop(&mut self, looping: Option<Loop>, cross: u64) {
+        if self.is_active() && !self.one_shot {
+            let cross = (cross as f64 * self.eng.motion.pitch.step).ceil() as u64;
+            let released = self.env.released();
+            self.eng.stream.set_loop(looping, cross, released);
+        }
+    }
+
+    /// The place in the sound of the next output frame, in frames of the
+    /// sound.
+    pub(crate) fn position(&self) -> Option<f64> {
+        let Motion { ipos, frac, .. } = self.eng.motion;
+        self.is_active()
+            .then(|| self.eng.stream.place(ipos) as f64 + f64::from(frac) / ONE as f64)
+    }
+
     fn finish(&mut self) {
         self.phase = Phase::Finished;
         self.fading = false;
@@ -1342,6 +1548,7 @@ impl<S> Player<S> {
     fn exhausted(&self) -> bool {
         self.eng
             .stream
+            .now
             .end_w
             .is_some_and(|e| self.eng.motion.ipos >= e.saturating_add(END_REACH))
             || self.env.finished()

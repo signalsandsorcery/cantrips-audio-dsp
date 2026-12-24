@@ -13,6 +13,16 @@
   with glide, a table of smoothed controls and a limiter at the end. It
   depends on `cantrips` only. See `crates/cantrips-synth/README.md`. It is not on crates.io yet.
 - A test that pins the output of `cantrips::synth`, which is unchanged.
+- `cantrips::drive`: `Drive`, the rounded clipping of a guitar pedal, with
+  drive, tone and level that glide, and with little that folds back.
+- `cantrips::clip`: `Clip`, some frames of a recording with a level and fades,
+  and `Fade`, straight or with equal power. A clip can be cut anywhere, also inside a fade, and its parts
+  sound exactly like the whole.
+- `Pool::set_loop` and `Voice::set_loop`, which change or take away the loop of
+  a note while it sounds, without a jump.
+- `Pool::position` and `Voice::position`: where in its sound a note is.
+- `Loop::find`, which moves the end of a loop to where it is heard least and
+  sets the crossfade's shape.
 - `cantrips::analysis`: `Activity`, the spans in which a recording sounds, and
   `Energy`, how strong it is over time from 0 to 1.
 

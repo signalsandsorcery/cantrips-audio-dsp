@@ -69,7 +69,7 @@
 //!   refused with [`SamplerError::ParkingFull`] and the source is handed back.
 //!   A pool first tries every other voice.
 //! - **What never drops.** `process`, `mix`, `note_on`, `note_off`, `start`,
-//!   `release`, [`Voice::fade_out`], [`Pool::fade_out`], `set_bend`,
+//!   `release`, [`Voice::fade_out`], [`Pool::fade_out`], `set_bend`, `set_loop`,
 //!   `all_notes_off`, `all_sound_off`, `try_drain_finished` and the readings
 //!   never drop a source.
 //! - **What may drop.** `reset` and converting a [`Rejected`] into a
@@ -165,7 +165,10 @@
 //!   `steal_fade_ms`, and so does `all_sound_off`.
 //! - **Loop crossfade.** A loop may crossfade the frames just before its end
 //!   with the frames just before its start: linear for correlated material,
-//!   sine and cosine for uncorrelated material.
+//!   sine and cosine for uncorrelated material. [`Loop::find`] looks for an end
+//!   where the two are alike, and sets the shape.
+//! - **Changed loop.** `set_loop` crossfades over `steal_fade_ms` where the sound
+//!   would jump.
 //!
 //! # Many notes
 //!
@@ -189,7 +192,7 @@
 //! next `process` call. Offsets past that block carry into later blocks.
 //!
 //! **Calls without an offset.** Calls that take no offset act at the start of
-//! the next block: `set_bend`, `all_notes_off` and `all_sound_off`.
+//! the next block: `set_bend`, `set_loop`, `all_notes_off` and `all_sound_off`.
 //!
 //! **Block size.** Output does not depend on the block size, apart from the
 //! sign of exact zeros. This holds as long as the same calls are made at the
