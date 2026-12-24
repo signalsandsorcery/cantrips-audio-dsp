@@ -349,7 +349,8 @@ stretch.process(&sound[..], &mut [&mut left, &mut right]);
 - **A passage may be cut anywhere:** its end is joined to its beginning, and the rounds never drift.
 - **An attack is heard once and at its time.** In a drum loop made for the test, with a bass under it, each of 64 hits is
   there once at every speed that was tried from 50 to 200 %, within 5 ms of its place. Where a hit takes 8 ms to get loud, at
-  most one in 64 is heard twice.
+  most one in 64 is heard twice. A hit that has silence before it is on its exact frame (after 0.6.0). With sound before
+  it, it is up to 4 ms early or late: `cargo run --release -p cantrips --example stretch_place` measures where hits fall.
 - **At its own speed and pitch** it gives the recording's own samples, bit for bit.
 - **Fixed memory,** whatever the length of the recording.
 

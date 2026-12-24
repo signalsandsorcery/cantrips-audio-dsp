@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `Stretch`: a drum hit that has silence before it is now heard on its exact
+  frame at every speed. It was 4 ms early when the recording was slowed down
+  and up to 4 ms late when it was sped up. A recording with such hits sounds
+  different by that much. Where something sounds before a hit, the samples
+  are the same as before, but for the fix below. `examples/stretch_place.rs`
+  measures where hits fall.
+
+### Fixed
+
+- `Stretch`: hits less than 86 ms apart were heard twice or three times when
+  the recording was slowed to half its speed (less than 61 ms at 0.7 of it):
+  a piece laid towards the next hit began before the one just heard. Now
+  each is heard once.
+- The module text of `cantrips::stretch` named an author of its method with
+  the wrong first letter: it is W. Verhelst and M. Roelands.
+
 ## 0.6.0 (2026-12-24)
 
 ### Added

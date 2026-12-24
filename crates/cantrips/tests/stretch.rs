@@ -385,6 +385,120 @@ fn every_drum_is_heard_once_and_at_its_time() {
     }
 }
 
+/// A click of 2 ms on every sixteenth, and silence between them.
+fn clicks() -> Vec<f32> {
+    clicks_every(HIT)
+}
+
+/// The same bar with a click every so many frames.
+fn clicks_every(apart: usize) -> Vec<f32> {
+    let mut noise = 1u32;
+    (0..HITS * HIT)
+        .map(|n| {
+            let frame = n % apart;
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hiss = f64::from(noise >> 16) / 32_768.0 - 1.0;
+            // The first frame of a click is loud, whatever the noise is there.
+            let hiss = if frame == 0 { 1.0 } else { hiss };
+            let fall = (-(frame as f64) / f64::from(RATE) * 1_500.0).exp();
+            if frame < 96 {
+                (0.5 * hiss * fall) as f32
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_hit_after_silence_is_on_its_frame() {
+    let sound = [clicks(), clicks()];
+    for speed in [0.5, 0.7, 0.9, 1.1, 1.5, 2.0] {
+        let mut stretch = Stretch::new(RATE);
+        stretch.set_speed(speed);
+        stretch.set_loop(Some((0, HITS * HIT)));
+        let long = (2 * HITS * HIT) as f64 / speed;
+        let [heard, _] = play(&mut stretch, &sound, 128, long as usize);
+        // The very first hit begins the sound. Every other one has silence before it.
+        for hit in 1..2 * HITS {
+            let due = (hit * HIT) as f64 / speed;
+            let from = due as usize - 600;
+            let first = heard[from..]
+                .iter()
+                .position(|x| *x != 0.0)
+                .map(|n| (from + n) as f64);
+            let silent_before = heard[from..from + 300].iter().all(|x| *x == 0.0);
+            assert!(silent_before, "speed {speed}, hit {hit}: sound before it");
+            let off = first.map_or(f64::NAN, |first| first - due);
+            assert!(
+                off.abs() <= 1.0,
+                "speed {speed}, hit {hit}: {off} frames from its time"
+            );
+        }
+    }
+}
+
+#[test]
+fn hits_close_together_are_each_heard_once_when_slowed_down() {
+    // Slowed down, a piece towards a hit begins well before the place that the speed asks for. With hits closer than
+    // 86 ms at half the speed that is before the hit that was just heard, and it must not be heard again.
+    for apart in [1_920, 2_400, 3_200, 4_000, 4_800] {
+        let sound = [clicks_every(apart), clicks_every(apart)];
+        for speed in [0.5, 0.7, 0.9] {
+            let mut stretch = Stretch::new(RATE);
+            stretch.set_speed(speed);
+            stretch.set_loop(Some((0, HITS * HIT)));
+            let long = (HITS * HIT) as f64 / speed;
+            let [heard, _] = play(&mut stretch, &sound, 128, long as usize - 600);
+            // A click begins where sound follows 5 ms of silence.
+            let begins = (240..heard.len())
+                .filter(|n| heard[*n] != 0.0 && heard[n - 240..*n].iter().all(|x| *x == 0.0))
+                .count();
+            // All but the first, which has no silence before it.
+            let clicks = HITS * HIT / apart - 1;
+            assert_eq!(
+                begins, clicks,
+                "a click every {apart} frames at speed {speed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tone_before_a_hit_keeps_its_level() {
+    // The same clicks over a tone of 220 Hz. Here a piece is laid where it agrees with the tone, not on the exact
+    // place: two pieces that do not agree would let the tone drop for a moment before every hit.
+    const PERIOD: usize = 218;
+    let tone = |n: usize| (0.2 * (TAU * 220.0 * n as f64 / f64::from(RATE)).sin()) as f32;
+    let side: Vec<f32> = clicks()
+        .iter()
+        .enumerate()
+        .map(|(n, x)| x + tone(n))
+        .collect();
+    let sound = [side.clone(), side];
+    for speed in [0.5, 1.1] {
+        let mut stretch = Stretch::new(RATE);
+        stretch.set_speed(speed);
+        stretch.set_loop(Some((0, HITS * HIT)));
+        let round = (HITS * HIT) as f64 / speed;
+        let [heard, _] = play(&mut stretch, &sound, 128, round as usize - 1_000);
+        // The 40 ms before each hit, a period at a time. The hit may be up to 4 ms early.
+        let mut least = f64::INFINITY;
+        for hit in 1..HITS {
+            let due = ((hit * HIT) as f64 / speed) as usize;
+            for from in (due - 1_920..due - 192 - PERIOD).step_by(PERIOD / 4) {
+                let square: f64 = heard[from..from + PERIOD]
+                    .iter()
+                    .map(|x| f64::from(*x).powi(2))
+                    .sum();
+                least = least.min(10.0 * (square / PERIOD as f64 / 0.02).log10());
+            }
+        }
+        println!("speed {speed}: the tone is at least {least:.2} dB of what it was");
+        assert!(least > -1.5, "speed {speed}: the tone drops by {least} dB");
+    }
+}
+
 #[test]
 fn another_pitch_is_exact_and_the_length_stays() {
     let sound = sine(440.0, 48_000);

@@ -21,7 +21,7 @@
 //!
 //! # Method
 //!
-//! Waveform-similarity overlap-add, after W. Verhelst and S. Roelands, "An overlap-add technique based on waveform
+//! Waveform-similarity overlap-add, after W. Verhelst and M. Roelands, "An overlap-add technique based on waveform
 //! similarity (WSOLA) for high quality time-scale modification of speech", ICASSP 1993.
 //!
 //! The output is made of short pieces of the sound, 35 ms long, that overlap by half. Each piece fades in as the one
@@ -30,9 +30,10 @@
 //! samples themselves are only copied. Both channels are read from the same place, so the stereo picture stays.
 //!
 //! **An attack is heard once, whole and at its time.** Pieces that are laid by likeness alone can play a drum twice, or fade
-//! across it. So the sound a little ahead is searched for attacks, and pieces are laid towards one until it falls on its
-//! exact time, or within 4 ms of it where that fits better. While it is heard nothing is faded, and no later piece goes back
-//! before it.
+//! across it. So the sound a little ahead is searched for attacks, and pieces are laid towards one. After silence it falls
+//! on its exact time. Where something sounds before it, the piece that brings it begins within 4 ms of the exact place,
+//! where it agrees best with what sounds, and the attack is that much early or late. While it is heard nothing is faded,
+//! and no later piece goes back before it.
 //!
 //! **Another pitch** is a second step. The pieces are laid so that the result lasts longer by as much as the pitch goes up,
 //! and that result is then read faster by the same amount, with the sampler's windowed sinc between its samples. Upwards,
@@ -52,6 +53,8 @@
 //!   other values are clamped.
 //! - A new speed is heard after at most two overlaps, 35 ms. A new pitch is heard at once, and until the next overlap it
 //!   moves the speed with it.
+//! - An attack with sound before it is up to 4 ms from its time, and more often near 4 than near nought: what sounds
+//!   agrees best with going straight on. `examples/stretch_place.rs` measures it. An attack after silence is on its frame.
 //! - An attack that is less than about 8 dB stronger than what sounds before it is not looked for, and can sound twice when
 //!   it is slowed down. So can one of several attacks within a few hundredths of a second.
 //! - A tone below about 60 Hz has a period that is longer than the search is wide. Then the pieces do not always agree, and
@@ -743,8 +746,11 @@ impl Stretch {
         // plays would come to it, and early enough to have faded in.
         let ahead = wanted + (2.0 * half as f64 * self.pace.max(1.0)) as i64 + reach;
         let (mut heard, mut now, mut next) = (None, false, None);
+        // Slowed down, a piece towards an attack begins before the place that the speed asks for, by more the further
+        // ahead the attack is. An attack that was heard may lie there, so the search for attacks reaches back as far.
+        let back = ((ahead - wanted) as f64 * (1.0 / self.pace - 1.0)).max(0.0) as i64;
         let look = (
-            (wanted - reach - 2 * settled).min(same - settled),
+            (wanted - reach - 2 * settled - back).min(same - settled),
             ahead.max(same + half),
         );
         self.attacks.find(sound, self.path, look, |attack| {
@@ -756,14 +762,19 @@ impl Stretch {
                 next = Some(attack);
             }
         });
+        // Where a piece has to begin for the next attack to fall on its exact time.
+        let mut exact = None;
         let (first, count) = if now {
             // It is in the frames that would fade out: go straight on.
             (same, 1)
         } else {
+            // Nothing that was heard as an attack comes again.
+            let least = heard.map_or(0, |attack| attack + settled).max(0);
             let (from, count) = match next {
                 Some(attack) => {
                     let left = ((attack as f64 - place) / self.pace).max(half as f64);
                     let from = attack - left.round() as i64;
+                    exact = Some(from.max(least));
                     match (from - same).abs() <= reach / 2 {
                         true => (same, 1),
                         false => (from - reach / 2, reach + 1),
@@ -771,8 +782,6 @@ impl Stretch {
                 }
                 None => (wanted - reach, 2 * reach + 1),
             };
-            // Nothing that was heard as an attack comes again.
-            let least = heard.map_or(0, |attack| attack + settled).max(0);
             (from.max(least), count)
         };
         let search = &mut self.search;
@@ -796,6 +805,14 @@ impl Stretch {
         if energy(&search.wanted) < SILENCE * long as f64 {
             // After silence any place is as good as the right one.
             search.done = search.count;
+        }
+        // Towards an attack, and the piece that plays is silent for as long as the new one comes in: nothing is faded
+        // from, so the new piece begins where the attack falls on its exact time.
+        if let Some(exact) = exact
+            && energy(&search.wanted[..self.half]) < SILENCE * self.half as f64
+        {
+            search.done = search.count;
+            search.best = exact;
         }
     }
 }
