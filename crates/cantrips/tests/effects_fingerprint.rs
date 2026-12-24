@@ -1,0 +1,197 @@
+//! The effects give the same bits on every platform, in `portable-math` builds.
+//!
+//! Each effect plays the same sound: a tone and noise, quiet, loud and silent by turns, in blocks of changing length, at
+//! 44.1 and 48 kHz. Its settings change on the way. Every output bit goes into a hash, which is compared with the
+//! recorded one. The sound itself is made with basic arithmetic only.
+//!
+//! If this fails on one platform only, that platform computes something else. If it fails on all, the effect has
+//! changed: do not record a new hash unless the change of sound is meant and announced in the CHANGELOG.
+#![cfg(feature = "portable-math")]
+
+use cantrips::biquad::{BiquadConfig, BiquadMode};
+use cantrips::clip::{Clip, Fade};
+use cantrips::compressor::{Compressor, CompressorConfig, CurveMode, DetectorMode};
+use cantrips::drive::{Drive, DriveConfig};
+use cantrips::eq::Equalizer;
+use cantrips::limiter::{Limiter, LimiterConfig};
+use cantrips::reverb::{Reverb, ReverbConfig};
+
+const FRAMES: usize = 40_000;
+const BLOCKS: [usize; 5] = [128, 1, 64, 1_531, 700];
+
+/// A tone on the left, noise on the right.
+fn sound() -> [Vec<f32>; 2] {
+    let (mut x, mut y, mut seed) = (0.0f32, 0.9f32, 11u64);
+    (0..FRAMES)
+        .map(|n| {
+            let level = [0.05, 1.0, 0.3, 0.0, 0.8][n / 1_000 % 5];
+            x += 0.031 * y;
+            y -= 0.031 * x;
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let noise = (seed >> 40) as f32 / 8_388_608.0 - 1.0;
+            (x * level, noise * level)
+        })
+        .unzip::<_, _, Vec<_>, Vec<_>>()
+        .into()
+}
+
+/// Both zeros count as one.
+fn fingerprint(sides: &[Vec<f32>; 2]) -> u64 {
+    let all = || sides.iter().flatten();
+    assert!(all().all(|x| x.is_finite()) && all().any(|x| x.abs() > 0.05));
+    all().fold(0xcbf2_9ce4_8422_2325, |hash, x| {
+        let bits = if *x == 0.0 { 0 } else { x.to_bits() };
+        bits.to_le_bytes().iter().fold(hash, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    })
+}
+
+/// The sound after `effect`, which gets the number of the block and its two sides.
+fn played(mut effect: impl FnMut(usize, &mut [f32], &mut [f32])) -> u64 {
+    let mut sides = sound();
+    let [left, right] = &mut sides;
+    let (mut at, mut block) = (0, 0);
+    while at < FRAMES {
+        let to = FRAMES.min(at + BLOCKS[block % BLOCKS.len()]);
+        effect(block, &mut left[at..to], &mut right[at..to]);
+        (at, block) = (to, block + 1);
+    }
+    fingerprint(&sides)
+}
+
+fn drive(rate: u32) -> u64 {
+    let mut drive = Drive::new(rate, 2, DriveConfig::DEFAULT).unwrap();
+    played(|block, left, right| {
+        if block == 30 {
+            drive.set_config(DriveConfig {
+                drive_db: 47.0,
+                tone_hz: 1_300.0,
+                level_db: -6.0,
+            });
+        }
+        drive.process(&mut [left, right]).unwrap();
+    })
+}
+
+fn reverb(rate: u32) -> u64 {
+    let mut reverb = Reverb::new(rate, ReverbConfig::DEFAULT).unwrap();
+    played(|block, left, right| {
+        if block == 30 {
+            reverb.set_config(ReverbConfig {
+                decay_ms: 7_000.0,
+                damping: 0.8,
+                pre_delay_ms: 33.0,
+                mix: 0.7,
+            });
+        }
+        reverb.process(left, right).unwrap();
+    })
+}
+
+fn equalizer(rate: u32) -> u64 {
+    let band = |mode, freq_hz, q| BiquadConfig { mode, freq_hz, q };
+    let bands = [
+        band(BiquadMode::HighPass, 40.0, 0.7),
+        band(BiquadMode::LowShelf { gain_db: 5.0 }, 180.0, 0.7),
+        band(BiquadMode::Peak { gain_db: -9.0 }, 900.0, 3.0),
+        band(BiquadMode::BandPass, 2_000.0, 0.5),
+        band(BiquadMode::HighShelf { gain_db: 4.0 }, 6_000.0, 0.7),
+        band(BiquadMode::LowPass, 15_000.0, 0.7),
+    ];
+    let mut equalizer = Equalizer::new(rate, 2, &bands).unwrap();
+    played(|block, left, right| {
+        if block == 30 {
+            let moved = band(BiquadMode::Peak { gain_db: 7.0 }, 350.0, 1.1);
+            equalizer.set_band(2, moved).unwrap();
+        }
+        equalizer.process(&mut [left, right]).unwrap();
+    })
+}
+
+fn compressor(rate: u32) -> u64 {
+    let mut compressor = Compressor::new(rate, 2, CompressorConfig::new()).unwrap();
+    played(|block, left, right| {
+        match block {
+            15 => compressor.set_curve(CurveMode::LinearExcess),
+            30 => compressor.set_detector(DetectorMode::ThresholdGated),
+            45 => compressor.set_curve(CurveMode::Decibel),
+            _ => {}
+        }
+        compressor.process(&mut [left, right]).unwrap();
+    })
+}
+
+fn limiter(rate: u32) -> u64 {
+    let config = LimiterConfig {
+        look_ahead_ms: 1.5,
+        ..LimiterConfig::SAFETY
+    };
+    let mut limiter = Limiter::new(rate, 2, config).unwrap();
+    played(|block, left, right| {
+        if block == 30 {
+            limiter.set_ceiling_db(-11.0);
+            limiter.set_release_ms(300.0);
+        }
+        limiter.process(&mut [left, right]).unwrap();
+    })
+}
+
+/// A clip has no sample rate.
+fn clip() -> u64 {
+    let source = sound();
+    let clip = Clip {
+        gain: 0.7,
+        fade_in: Fade::equal_power(9_001),
+        fade_out: Fade::over(777),
+        ..Clip::whole(&source[1][..])
+    };
+    let (first, second) = clip.split(5_003).unwrap();
+    let mut out = [vec![0.0; FRAMES], vec![0.0; FRAMES]];
+    let [left, right] = &mut out;
+    first.mix(0, &mut [left, right]);
+    let backwards = Clip {
+        backwards: true,
+        ..second
+    };
+    backwards.mix(-5_003, &mut [left, right]);
+    fingerprint(&out)
+}
+
+/// Plays at a sample rate and gives the hash.
+type Effect = fn(u32) -> u64;
+
+#[test]
+fn every_effect_gives_the_recorded_bits() {
+    let mut found = vec![("clip", 0, clip())];
+    let effects: [(&str, Effect); 5] = [
+        ("drive", drive),
+        ("reverb", reverb),
+        ("equalizer", equalizer),
+        ("compressor", compressor),
+        ("limiter", limiter),
+    ];
+    for (name, effect) in effects {
+        found.extend([44_100, 48_000].map(|rate| (name, rate, effect(rate))));
+    }
+    let recorded = [
+        ("clip", 0, 0x36c4_6770_70d4_0455),
+        ("drive", 44_100, 0x2391_3ce7_37ca_5afe),
+        ("drive", 48_000, 0x0fb1_e03d_67df_8af7),
+        ("reverb", 44_100, 0x8716_be10_bab9_63a4),
+        ("reverb", 48_000, 0x4b4c_8114_3f7f_18f0),
+        ("equalizer", 44_100, 0x470b_6851_5574_8903),
+        ("equalizer", 48_000, 0x8fea_b1a3_bb24_e4ac),
+        ("compressor", 44_100, 0x230d_141f_59ff_025d),
+        ("compressor", 48_000, 0x5095_5bcf_677f_e14c),
+        ("limiter", 44_100, 0xf46b_34d5_42da_fc39),
+        ("limiter", 48_000, 0x3d3a_5ec5_9903_3e0c),
+    ];
+    let list = |all: &[(&str, u32, u64)]| {
+        let lines = all.iter().map(|(n, r, h)| format!("{n} {r}: {h:#018x}\n"));
+        lines.collect::<String>()
+    };
+    assert_eq!(list(&found), list(&recorded), "found, recorded");
+}
