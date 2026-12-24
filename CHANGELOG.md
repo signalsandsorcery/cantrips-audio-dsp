@@ -18,6 +18,11 @@
 
 ### Fixed
 
+- `cantrips::synth`: its three squares are products now and no longer `powi`.
+  In an unoptimized build for Windows `powi` is a call into the system's
+  maths library, and the samples were not the same bits as on other systems.
+  There they can change by less than can be heard. On macOS and Linux every
+  sample is the same as before.
 - `StereoDelay`: a delay time changed while it plays no longer jumps. The old
   time fades into the new one over 512 frames, and a change during a fade
   follows it. Before the first sample and after `reset` a new time holds at

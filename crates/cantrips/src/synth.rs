@@ -14,11 +14,17 @@ pub enum Wave {
     Square,
 }
 
+/// A square, written as a product. `powi` is a call into the system's maths library in some builds, and its
+/// last bit can differ from one system to the next.
+fn square(x: f32) -> f32 {
+    x * x
+}
+
 fn edge(p: f32, d: f32) -> f32 {
     if p < d {
-        -(p / d - 1.).powi(2)
+        -square(p / d - 1.)
     } else if p > 1. - d {
-        ((p - 1.) / d + 1.).powi(2)
+        square((p - 1.) / d + 1.)
     } else {
         0.
     }
@@ -118,7 +124,7 @@ impl Controls {
                 if x >= 1. {
                     return i;
                 }
-                level * (1. - x).powi(2)
+                level * square(1. - x)
             } else if t < a {
                 env
             } else {
