@@ -4,6 +4,8 @@
 use cantrips::stretch::{MAX_PITCH, MAX_SPEED, MIN_PITCH, MIN_SPEED, Stretch};
 use std::f64::consts::TAU;
 
+mod stretch_hits;
+
 const RATE: u32 = 48_000;
 
 /// A sound with no period, so that only one place fits best: a glide, a few tones that beat, and quiet noise.
@@ -322,6 +324,9 @@ fn drums(rise: f64, bass: f64) -> Vec<f32> {
 
 /// The attacks around the place of each hit of a round, that have at least a tenth of the loudest one's level: how many
 /// there are, and how far from its place the first one is, in frames. The bass is not looked at.
+///
+/// This is not the count of `stretch_hits`, which plays a recording once: here a loop goes round. It looks at the
+/// level in blocks of 1 ms around each hit's time, so a hit that is far from its time is not found by it.
 fn attacks(round: &[f32], long: f64) -> Vec<(usize, f64)> {
     const BLOCK: usize = 48;
     let changes: Vec<f32> = round.windows(2).map(|pair| pair[1] - pair[0]).collect();
@@ -495,73 +500,186 @@ fn strokes_of(seed: u32, apart: usize, ring: f64, bright: bool) -> (Vec<f32>, us
     (sound, count)
 }
 
-/// Where the level rises fast, as an ear would count beginnings: 2 ms are more than six times as strong as the 5 ms
-/// before them. With each place the level there in dB.
-fn rises(sound: &[f32]) -> Vec<(usize, f64)> {
+/// What became of the hits of `side` when it is played once at `speed`: how many are missing, played a second time,
+/// and more than 5 ms early or late. `alone` has the hits without what sounds under them, and `begins` the frames
+/// they begin on. `stretch_hits` says how it counts: it reads where the samples went, not what an ear makes of them.
+/// The recording is played on the left alone.
+fn hits(side: &[f32], alone: &[f32], begins: &[usize], speed: f64) -> stretch_hits::Count {
+    let placed = stretch_hits::place(side, speed);
+    if !placed.same {
+        println!(
+            "speed {speed}: on both sides this recording is laid otherwise, counted is the left side alone"
+        );
+    }
+    placed.count(alone, begins)
+}
+
+/// The counts are of the recording on the left alone, which the ramp beside it does not change. On both sides a
+/// recording is twice as loud to the stretch, and where it has changes near the level that is too faint for an attack,
+/// a piece may then be laid elsewhere. In how many runs of a test that happens is written down, so that a growing
+/// number is seen.
+fn laid_otherwise_on_both_sides(runs: usize, known: usize) {
+    assert_eq!(
+        runs, known,
+        "runs in which the recording is laid otherwise when it is on both sides"
+    );
+}
+
+/// The loudest place in `heard[from..to]` where the level rises fast, in dB: 2 ms that are more than six times as
+/// strong as the 5 ms before them. None if it rises nowhere.
+fn loudest_rise(heard: &[f32], from: usize, to: usize) -> Option<f64> {
     let energy = |from: usize, to: usize| {
-        let sum: f64 = sound[from..to].iter().map(|x| f64::from(*x).powi(2)).sum();
+        let sum: f64 = heard[from..to].iter().map(|x| f64::from(*x).powi(2)).sum();
         sum / (to - from) as f64
     };
-    let mut found: Vec<(usize, f64)> = Vec::new();
-    for n in (480..sound.len() - 96).step_by(8) {
-        let (before, after) = (energy(n - 240, n), energy(n, n + 96));
-        let far = found.last().is_none_or(|(last, _)| n > last + 480);
-        if after > 1e-4 && after > 6.0 * before && far {
-            found.push((n, 10.0 * after.log10()));
+    (from.max(240)..to.min(heard.len() - 96))
+        .step_by(8)
+        .filter_map(|n| {
+            let (before, after) = (energy(n - 240, n), energy(n, n + 96));
+            (after > 1e-4 && after > 6.0 * before).then(|| 10.0 * after.log10())
+        })
+        .reduce(f64::max)
+}
+
+/// A stretch made by hand, to see that the count can be wrong: pieces of both sides, each begun at the frame that is
+/// given, one every 840 frames and faded into one another as the stretch fades its own.
+fn laid_by_hand(both: &[Vec<f32>; 2], places: &[i64]) -> [Vec<f32>; 2] {
+    const HALF: usize = 840;
+    let at = |side: &[f32], n: i64| {
+        let inside = usize::try_from(n).ok().and_then(|n| side.get(n));
+        inside.copied().unwrap_or(0.0)
+    };
+    let mut out = [Vec::new(), Vec::new()];
+    for (j, new) in places.iter().enumerate() {
+        // The piece before goes on from where it has come to. The first piece has none before it.
+        let old = if j == 0 {
+            *new
+        } else {
+            places[j - 1] + HALF as i64
+        };
+        for n in 0..HALF {
+            let x = n as f32 / HALF as f32;
+            let rise = x * x * (3.0 - 2.0 * x);
+            for (side, out) in both.iter().zip(&mut out) {
+                let (a, b) = (at(side, old + n as i64), at(side, *new + n as i64));
+                out.push(a + rise * (b - a));
+            }
         }
     }
-    found
+    out
+}
+
+#[test]
+fn the_count_sees_a_hit_that_is_missing_one_that_is_played_twice_and_late_ones() {
+    // The count reads from a ramp on the right side where each piece of the output came from. Here the pieces are
+    // laid by hand, so what is true is known: as recorded, then with one click skipped, with one played a second
+    // time, and with eight clicks 6 ms late. A count that calls all four the same is worth nothing.
+    let sound = clicks_every(4_800);
+    let begins: Vec<usize> = (1..19).map(|click| click * 4_800).collect();
+    let both = [sound.clone(), stretch_hits::ramp(&sound)];
+    let pieces = sound.len() / 840 - 2;
+    let count = |from: usize, moved: i64| {
+        // From piece `from` on, every piece is read `moved` frames further on.
+        let places: Vec<i64> = (0..pieces)
+            .map(|j| (j * 840) as i64 + if j >= from { moved } else { 0 })
+            .collect();
+        let [left, right] = laid_by_hand(&both, &places);
+        let placed = stretch_hits::read(left, &right, &sound, 1.0);
+        // The ramp gives back the places that were laid, of every piece that holds a click.
+        let mut read_back = 0;
+        for (j, (old, new)) in placed.overlaps().iter().enumerate().take(pieces - 1) {
+            if let Some(new) = new {
+                assert_eq!(*new, places[j], "piece {j}");
+                read_back += 1;
+            }
+            if let (Some(old), true) = (old, j > 0) {
+                assert_eq!(*old, places[j - 1] + 840, "what piece {j} fades from");
+            }
+        }
+        assert!(read_back >= 15, "only {read_back} pieces were read");
+        let found = placed.count(&sound, &begins);
+        (found.missing, found.twice, found.off)
+    };
+    assert_eq!(count(pieces, 0), (0, 0, 0), "as recorded");
+    // Piece 60 begins at frame 50,400: between the clicks at 48,000 and at 52,800.
+    let (missing, twice, _) = count(60, 4_800);
+    assert_eq!((missing, twice), (1, 0), "the click at 52,800 is skipped");
+    let (missing, twice, _) = count(60, -4_800);
+    assert_eq!(
+        (missing, twice),
+        (0, 1),
+        "the click at 48,000 is played a second time"
+    );
+    assert_eq!(
+        count(60, -288),
+        (0, 0, 8),
+        "the last eight clicks are 6 ms late"
+    );
 }
 
 #[test]
 fn strokes_that_ring_are_each_heard_once_when_slowed_down() {
     // A snare roll with a stroke every 50 ms, and hi-hats every 60 ms.
+    let mut otherwise = 0;
     for (apart, ring, bright) in [(2_400, 500.0, false), (2_880, 250.0, true)] {
         let (sound, count) = strokes(apart, ring, bright);
-        assert_eq!(
-            rises(&sound).len(),
-            count,
-            "the recording itself, strokes {apart} apart"
-        );
+        let begins: Vec<usize> = (1..=count).map(|stroke| stroke * apart).collect();
         for speed in [0.5, 0.7] {
-            let heard = all(&sound, speed);
-            // For each stroke its level, once it was heard.
-            let mut begun = vec![None; count + 2];
-            for (n, level) in rises(&heard) {
-                let place = (n as f64 * speed) as usize;
-                let stroke = (place + apart / 2) / apart;
-                let off = place as i64 - (stroke * apart) as i64;
-                let what = format!(
-                    "strokes {apart} apart at speed {speed}: stroke {stroke}, {off} frames from it"
-                );
-                if off.abs() <= 240 {
-                    assert_eq!(begun[stroke], None, "heard twice. {what}");
-                    // The loudest 2 ms of its first 10.
-                    let energy = |from: usize| {
-                        heard[from..from + 96]
-                            .iter()
-                            .map(|x| f64::from(*x).powi(2))
-                            .sum::<f64>()
-                    };
-                    let loudest = (n..n + 480).step_by(48).map(energy).fold(0.0, f64::max);
-                    begun[stroke] = Some(10.0 * (loudest / 96.0).log10());
+            let what = format!("strokes {apart} apart at speed {speed}");
+            let placed = stretch_hits::place(&sound, speed);
+            let found = placed.count(&sound, &begins);
+            otherwise += found.otherwise;
+            println!(
+                "{what}: {} missing, {} twice, {} off, the furthest {:.1} ms{}",
+                found.missing,
+                found.twice,
+                found.off,
+                found.furthest,
+                if placed.same {
+                    ""
                 } else {
-                    // Not a stroke: the tail of one, which rises where a piece reads a louder part of it again. Measured:
-                    // 25 dB under the stroke at least.
-                    let own = begun[stroke].unwrap_or(f64::MIN);
+                    ", laid otherwise on both sides"
+                }
+            );
+            assert_eq!((found.missing, found.twice, found.off), (0, 0, 0), "{what}");
+            // The tail of a stroke gets louder again for a moment where a piece reads a louder part of it a second
+            // time. That is no second stroke for the count, but an ear may take it for one if it is loud. Measured:
+            // 25 dB under the stroke at least.
+            let heard = &placed.heard;
+            let at: Vec<usize> = begins
+                .iter()
+                .zip(placed.hits(&sound, &begins))
+                .map(|(begin, hit)| {
+                    let ms = hit.ms().unwrap_or(0.0);
+                    (*begin as f64 / speed + ms * f64::from(RATE) / 1_000.0).round() as usize
+                })
+                .collect();
+            for (stroke, from) in at.iter().enumerate() {
+                // The loudest 2 ms of the stroke's first 10.
+                let energy = |from: usize| {
+                    heard[from..from + 96]
+                        .iter()
+                        .map(|x| f64::from(*x).powi(2))
+                        .sum::<f64>()
+                };
+                let loudest = (*from..from + 480)
+                    .step_by(48)
+                    .map(energy)
+                    .fold(0.0, f64::max);
+                let own = 10.0 * (loudest / 96.0).log10();
+                // Its tail: from 10 ms after it to 5 ms before the next one.
+                let until = at.get(stroke + 1).map_or(heard.len(), |next| next - 240);
+                if let Some(level) = loudest_rise(heard, from + 480, until) {
                     assert!(
                         level < own - 20.0,
-                        "a rise as loud as a stroke ({level:.0} dB, the stroke {own:.0}). {what}"
+                        "{what}: after stroke {} a rise as loud as a stroke ({level:.0} dB, the stroke {own:.0})",
+                        stroke + 1
                     );
                 }
             }
-            let all_heard = (1..=count).all(|stroke| begun[stroke].is_some());
-            assert!(
-                all_heard,
-                "strokes {apart} apart at speed {speed}: not every stroke is heard"
-            );
         }
     }
+    laid_otherwise_on_both_sides(otherwise, 0);
 }
 
 #[test]
@@ -598,26 +716,36 @@ fn sped_up_hits_40_ms_apart_are_each_heard_once_and_on_time() {
 }
 
 #[test]
-fn sped_up_hits_30_ms_apart_are_nearly_all_heard_in_their_turn() {
-    // Closer than the pieces are long. At 1.5 times the speed one click of 66 is not heard in its turn. With less
-    // than 2 ms allowed at the front of what fades out it was every sixth.
+fn sped_up_hits_30_ms_apart_are_each_played_once() {
+    // Closer than the pieces are long. At 1.5 times the speed each of 66 clicks is played, and once. 21 of them are
+    // more than 5 ms from their time, the furthest 10 ms. With less than 2 ms allowed at the front of what fades out
+    // more of them were late, and later.
+    //
+    // The limits were: at most 2 clicks not heard within 10 ms of their time, which is half way to the next click. By
+    // that rule 1 was not. They are now: none missing, none twice, none further than 10.5 ms, at most 22 further
+    // than 5 ms.
     let (apart, speed) = (1_440, 1.5);
     let sound = clicks_every(apart);
-    let heard = all(&sound, speed);
-    let begins: Vec<usize> = (240..heard.len())
-        .filter(|n| heard[*n] != 0.0 && heard[n - 240..*n].iter().all(|x| *x == 0.0))
+    let begins: Vec<usize> = (1..=(HITS * HIT - 1) / apart)
+        .map(|click| click * apart)
         .collect();
-    // A click's turn: nearer to its time than to a neighbour's.
-    let gap = apart as f64 / speed;
-    let clicks = (HITS * HIT - 1) / apart;
-    let missed = (1..=clicks)
-        .filter(|click| {
-            let due = (click * apart) as f64 / speed;
-            !begins.iter().any(|at| (*at as f64 - due).abs() < gap / 2.0)
-        })
-        .count();
-    println!("{missed} of {clicks} clicks are not heard in their turn");
-    assert!(missed <= 2, "{missed} of {clicks} clicks are not heard");
+    let found = hits(&sound, &sound, &begins, speed);
+    println!(
+        "of {} clicks {} are missing, {} are played twice, {} are more than 5 ms off, the furthest {:.1} ms",
+        found.hits, found.missing, found.twice, found.off, found.furthest
+    );
+    assert_eq!((found.missing, found.twice), (0, 0));
+    assert!(
+        found.furthest <= 10.5,
+        "a click is {:.1} ms off",
+        found.furthest
+    );
+    assert!(
+        found.off <= 22,
+        "{} clicks are more than 5 ms off",
+        found.off
+    );
+    laid_otherwise_on_both_sides(found.otherwise, 0);
 }
 
 #[test]
@@ -657,54 +785,6 @@ fn sped_up_a_tone_under_hits_close_together_falls_into_no_hole() {
     }
 }
 
-/// What became of hits that were played over something else: how many are lost, how many are heard twice, and how far
-/// the furthest is from its time, in ms.
-///
-/// `alone` has the hits without what sounds under them, on the frames `begins`. A hit is looked for by its own first
-/// 2 ms, which nothing else has: by their changes from frame to frame, so that a low wave under it counts for little.
-/// Where they fit best, nearer to its time than to a neighbour's, the hit is. Less than a quarter of it there counts as
-/// lost, and half of it at a second place, 2 ms and more away, as heard twice.
-fn hits_found(alone: &[f32], begins: &[usize], heard: &[f32], speed: f64) -> (usize, usize, f64) {
-    let moves = |sound: &[f32], n: usize| f64::from(sound[n]) - f64::from(sound[n - 1]);
-    let (mut lost, mut twice, mut furthest) = (0, 0, 0.0f64);
-    for (n, begin) in begins.iter().enumerate() {
-        let own: Vec<f64> = (*begin..begin + 96).map(|n| moves(alone, n)).collect();
-        let whole: f64 = own.iter().map(|x| x * x).sum();
-        let due = *begin as f64 / speed;
-        // From half way after the hit before to half way before the next.
-        let before = n.checked_sub(1).map(|n| (begin - begins[n]) as f64 / speed);
-        let after = begins.get(n + 1).map(|next| (next - begin) as f64 / speed);
-        let (before, after) = (
-            before.or(after).unwrap_or(0.0),
-            after.or(before).unwrap_or(0.0),
-        );
-        let (from, to) = (
-            (due - before / 2.0).max(1.0) as usize,
-            (due + after / 2.0) as usize,
-        );
-        let fits: Vec<(usize, f64)> = (from..to.min(heard.len() - 96))
-            .map(|at| {
-                let fit: f64 = (0..96).map(|k| own[k] * moves(heard, at + k)).sum();
-                (at, fit / whole)
-            })
-            .collect();
-        let best = fits
-            .iter()
-            .copied()
-            .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
-        if best.1 < 0.25 {
-            lost += 1;
-            continue;
-        }
-        twice += usize::from(
-            fits.iter()
-                .any(|(at, fit)| at.abs_diff(best.0) >= 96 && *fit >= 0.5),
-        );
-        furthest = furthest.max((best.0 as f64 - due).abs() * 1_000.0 / f64::from(RATE));
-    }
-    (lost, twice, furthest)
-}
-
 #[test]
 fn hits_over_a_bass_with_an_edge_in_every_turn_keep_their_time() {
     // A saw, a square and two saws through a low-pass, at C2, 65 Hz, under clicks 60 ms apart. A turn of the saw lasts
@@ -716,6 +796,7 @@ fn hits_over_a_bass_with_an_edge_in_every_turn_keep_their_time() {
         .collect();
     let saw = |hz: f64, n: usize| 2.0 * (hz * n as f64 / f64::from(RATE)).fract() - 1.0;
     let smooth = 1.0 - (-TAU * 700.0 / f64::from(RATE)).exp();
+    let mut otherwise = 0;
     for wave in ["saw", "square", "two saws through a low-pass"] {
         let mut low = 0.0;
         let side: Vec<f32> = (0..alone.len())
@@ -731,17 +812,25 @@ fn hits_over_a_bass_with_an_edge_in_every_turn_keep_their_time() {
             })
             .collect();
         for speed in [0.5, 0.7, 1.2, 1.5] {
-            let (lost, twice, furthest) = hits_found(&alone, &begins, &all(&side, speed), speed);
+            let found = hits(&side, &alone, &begins, speed);
+            otherwise += found.otherwise;
+            let furthest = found.furthest;
             println!(
-                "{wave}, speed {speed}: {lost} lost, {twice} twice, the furthest {furthest:.1} ms"
+                "{wave}, speed {speed}: {} missing, {} twice, the furthest {furthest:.1} ms",
+                found.missing, found.twice
             );
-            assert_eq!((lost, twice), (0, 0), "{wave}, speed {speed}");
+            assert_eq!(
+                (found.missing, found.twice),
+                (0, 0),
+                "{wave}, speed {speed}"
+            );
             assert!(
                 furthest <= 5.0,
                 "{wave}, speed {speed}: a click is {furthest:.1} ms from its time"
             );
         }
     }
+    laid_otherwise_on_both_sides(otherwise, 0);
 }
 
 #[test]
@@ -760,15 +849,22 @@ fn hits_over_tones_that_beat_keep_their_time() {
             alone[n] + (0.2 * chord / 3.0f64.sqrt()) as f32
         })
         .collect();
+    let mut otherwise = 0;
     for speed in [0.7, 1.2, 1.5] {
-        let (lost, twice, furthest) = hits_found(&alone, &begins, &all(&side, speed), speed);
-        println!("speed {speed}: {lost} lost, {twice} twice, the furthest {furthest:.1} ms");
-        assert_eq!((lost, twice), (0, 0), "speed {speed}");
+        let found = hits(&side, &alone, &begins, speed);
+        otherwise += found.otherwise;
+        let furthest = found.furthest;
+        println!(
+            "speed {speed}: {} missing, {} twice, the furthest {furthest:.1} ms",
+            found.missing, found.twice
+        );
+        assert_eq!((found.missing, found.twice), (0, 0), "speed {speed}");
         assert!(
             furthest <= 5.0,
             "speed {speed}: a click is {furthest:.1} ms from its time"
         );
     }
+    laid_otherwise_on_both_sides(otherwise, 0);
 }
 
 #[test]
@@ -791,15 +887,22 @@ fn a_soft_stroke_and_a_strong_one_close_behind_are_both_heard_when_sped_up() {
     }
     let saw = |n: usize| (0.2 * (2.0 * (65.406 * n as f64 / f64::from(RATE)).fract() - 1.0)) as f32;
     let over: Vec<f32> = alone.iter().enumerate().map(|(n, x)| x + saw(n)).collect();
+    let mut otherwise = 0;
     for (name, side) in [("alone", &alone), ("over a saw", &over)] {
-        let (lost, twice, furthest) = hits_found(&alone, &begins, &all(side, 1.2), 1.2);
-        println!("{name}: {lost} lost, {twice} twice, the furthest {furthest:.1} ms");
-        assert_eq!((lost, twice), (0, 0), "{name}");
+        let found = hits(side, &alone, &begins, 1.2);
+        otherwise += found.otherwise;
+        let furthest = found.furthest;
+        println!(
+            "{name}: {} missing, {} twice, the furthest {furthest:.1} ms",
+            found.missing, found.twice
+        );
+        assert_eq!((found.missing, found.twice), (0, 0), "{name}");
         assert!(
             furthest <= 5.0,
             "{name}: a stroke is {furthest:.1} ms from its time"
         );
     }
+    laid_otherwise_on_both_sides(otherwise, 0);
 }
 
 #[test]
@@ -808,26 +911,25 @@ fn sped_up_a_roll_keeps_every_stroke_near_its_time() {
     // fall (4 to 13 of 38 more than 5 ms off, the furthest 8 to 17 ms), so five rolls are played that differ in their
     // noise alone.
     let (apart, speed) = (2_400, 1.5);
+    let mut otherwise = 0;
     for seed in [1, 2, 3, 4, 5] {
         let (sound, count) = strokes_of(seed, apart, 500.0, false);
-        let (own, heard) = (rises(&sound), rises(&all(&sound, speed)));
-        let nearest = |found: &[(usize, f64)], to: f64| {
-            let off = found.iter().map(|(n, _)| *n as f64 - to);
-            off.min_by(|a, b| a.abs().total_cmp(&b.abs()))
-                .unwrap_or(f64::MAX)
-        };
-        // For each stroke, how far the nearest rise is from its time, in ms. The count finds a stroke a little before
-        // its first frame, in the recording as in what is heard, and that lead is taken off.
-        for stroke in 1..=count {
-            let begin = (stroke * apart) as f64;
-            let lead = nearest(&own, begin);
-            let off = nearest(&heard, begin / speed + lead).abs() * 1_000.0 / f64::from(RATE);
-            assert!(
-                off < 5.0,
-                "roll {seed}: stroke {stroke} is {off:.1} ms from its time"
-            );
-        }
+        let begins: Vec<usize> = (1..=count).map(|stroke| stroke * apart).collect();
+        let found = hits(&sound, &sound, &begins, speed);
+        otherwise += found.otherwise;
+        println!(
+            "roll {seed}: {} missing, {} twice, the furthest {:.1} ms",
+            found.missing, found.twice, found.furthest
+        );
+        assert_eq!((found.missing, found.twice), (0, 0), "roll {seed}");
+        assert!(
+            found.furthest < 5.0,
+            "roll {seed}: a stroke is {:.1} ms from its time",
+            found.furthest
+        );
     }
+    // Rolls 1, 3 and 4: the tail of each stroke falls to the level that is too faint for an attack.
+    laid_otherwise_on_both_sides(otherwise, 3);
 }
 
 #[test]
