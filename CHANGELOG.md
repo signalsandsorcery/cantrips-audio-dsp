@@ -4,32 +4,40 @@
 
 ### Added
 
-- `rack`: four more effects are ready from `make`, so nine in all:
+- `rack`: five more effects are ready from `make`, so ten in all:
   `Kind::Equalizer` (a low shelf at 120 Hz, a bell at 1 kHz and a high
   shelf at 6 kHz, each -24 to 24 dB, with knobs for the three frequencies
   and the bell's Q), `Kind::Compressor` (threshold, ratio, attack, release,
   knee and gain), `Kind::Limiter` (ceiling and release; it looks 5 ms
-  ahead) and `Kind::Reverb` (mix, and decay in seconds). Each is the
-  crate's own effect behind numbered knobs.
+  ahead), `Kind::Reverb` (mix, and decay in seconds) and `Kind::Duck`
+  (amount, attack and release). Each is the crate's own effect behind
+  numbered knobs.
   No sample leaves the limiter above its ceiling. Neither it nor the
   compressor adds gain of its own: a sound under the ceiling, or under the
   compressor's knee, comes out bit for bit as it went in (from the limiter
   5 ms later), and the compressor's Gain knob starts at 0 dB.
   The compressor's knee is its whole width with the threshold in its
   middle, 0 to 24 dB, and a higher value is held at 24.
-  New, and not judged by ear: the limiter's 5 ms, and what the compressor
-  and the reverb keep where they start (a hold of 10 ms; damping 0.35 and
-  10 ms before the room answers).
+  With no key, under a silent key and at Amount 0 the duck changes no bit.
+  New, and not judged by ear: the limiter's 5 ms, the duck's numbers, and
+  what the compressor and the reverb keep where they start (a hold of
+  10 ms; damping 0.35 and 10 ms before the room answers).
+- `rack`: a second input. `Rack::process_with_key` hands every effect one
+  more sound, the key, frame for frame with the two sides. It is not
+  changed. `Effect::process_with_key` is what an effect that listens
+  implements; left as it is, it runs `process`, so the effects that do not
+  listen give the same bits with a key and without one.
 - `rack::Effect::delay`: an effect that delays its sound gives the rack the
   sound that came in, as late as its own. It has a default that does
   nothing, so an effect that does not delay needs no change.
 
 ### Changed
 
-- **Breaking:** `rack::Kind::ALL` is a slice, `&'static [Kind]`, and no
-  longer an array with its length in its type. `for kind in Kind::ALL`
-  now gives references: write `for &kind in Kind::ALL`. It can grow from
-  now on without breaking anything again.
+- **Breaking:** `rack::Kind::ALL` is a slice, `&'static [Kind]`, with ten
+  entries, and no longer an array with its length in its type.
+  `for kind in Kind::ALL` now gives references: write
+  `for &kind in Kind::ALL`. It can grow from now on without breaking
+  anything again.
 - `Rack::latency` now counts effects that are switched off too, and bypass
   keeps the time: an effect that delays lets the sound through as late
   while it is off, and its fade mixes two sounds that are in step. So the

@@ -58,6 +58,17 @@ pub enum Kind {
     /// A room. Knobs: Mix (0 the sound alone, 1 the room alone), Decay (0.1 to 8 s: how long low tones take to
     /// fall by 60 dB). See [`Reverb`].
     Reverb,
+    /// A duck: it turns the sound down while the rack's key is loud, as a bass makes room for a kick. It is a
+    /// [`Compressor`] that listens to the key and not to its own sound. In a rack that is run without a key it
+    /// changes nothing.
+    ///
+    /// Knobs: Amount (0 to 24 dB: by how much a key at full level turns the sound down), Attack (0.5 to 100 ms:
+    /// how fast it goes down) and Release (20 to 1,000 ms: how fast it comes back).
+    ///
+    /// A key under -30 dBFS does nothing. Above that, each dB of the key takes a thirtieth of Amount: a kick that
+    /// peaks at -6 dBFS takes four fifths of it. Attack and Release are the times for 63 % of the way, in dB.
+    /// The numbers are new and have not been judged by ear yet.
+    Duck,
 }
 
 impl Kind {
@@ -72,6 +83,7 @@ impl Kind {
         Self::Compressor,
         Self::Limiter,
         Self::Reverb,
+        Self::Duck,
     ];
 
     /// Its name for people.
@@ -87,6 +99,7 @@ impl Kind {
             Self::Compressor => "Compressor",
             Self::Limiter => "Limiter",
             Self::Reverb => "Reverb",
+            Self::Duck => "Duck",
         }
     }
 
@@ -103,6 +116,7 @@ impl Kind {
             Self::Compressor => &COMPRESSOR,
             Self::Limiter => &LIMITER,
             Self::Reverb => &REVERB,
+            Self::Duck => &DUCK,
         }
     }
 }
@@ -132,6 +146,7 @@ pub fn make(kind: Kind, sample_rate: u32) -> Result<Box<dyn Effect>, RackError> 
         Kind::Compressor => Box::new(Pressed::new(sample_rate).ok_or(refused)?),
         Kind::Limiter => Box::new(Limited::new(sample_rate).ok_or(refused)?),
         Kind::Reverb => Box::new(Room::new(sample_rate).ok_or(refused)?),
+        Kind::Duck => Box::new(Ducker::new(sample_rate).ok_or(refused)?),
     };
     Ok(effect)
 }
@@ -702,6 +717,89 @@ impl Effect for Pressed {
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         // The rack gives two sides of one length.
         let _ = self.compressor.process(&mut [left, right]);
+    }
+
+    fn reset(&mut self) {
+        self.compressor.reset();
+    }
+}
+
+// -------------------------------------------------------------------- duck
+
+/// The key's level, in dBFS, under which the duck does nothing.
+const DUCK_FLOOR_DB: f32 = -30.0;
+
+static DUCK: [Knob; 3] = [
+    Knob::new("Amount", "dB", 0.0, 24.0, 12.0),
+    Knob::new("Attack", "ms", 0.5, 100.0, 5.0),
+    Knob::new("Release", "ms", 20.0, 1_000.0, 120.0),
+];
+
+/// A [`Compressor`] that listens to the rack's key.
+struct Ducker {
+    compressor: Compressor,
+    values: [f32; 3],
+}
+
+impl Ducker {
+    fn new(sample_rate: u32) -> Option<Self> {
+        let values = starts(&DUCK);
+        let mut config = CompressorConfig::new();
+        config.threshold_db = DUCK_FLOOR_DB;
+        config.ratio = Self::ratio(values[0]);
+        config.knee_db = 0.0;
+        config.attack_ms = values[1];
+        config.release_ms = values[2];
+        config.hold_ms = 0.0;
+        Some(Self {
+            compressor: Compressor::new(sample_rate, 2, config).ok()?,
+            values,
+        })
+    }
+
+    /// The ratio with which a key at full level, which is as far above the floor as the floor is deep, is turned
+    /// down by `amount` dB. At 0 it is 1: nothing is turned down.
+    fn ratio(amount: f32) -> f32 {
+        -DUCK_FLOOR_DB / (-DUCK_FLOOR_DB - amount)
+    }
+}
+
+impl Effect for Ducker {
+    fn knobs(&self) -> &'static [Knob] {
+        &DUCK
+    }
+
+    fn set(&mut self, knob: usize, value: f32) {
+        if !take(&DUCK, &mut self.values, knob, value) {
+            return;
+        }
+        match knob {
+            0 => self.compressor.set_ratio(Self::ratio(self.values[0])),
+            1 => self.compressor.set_attack_ms(self.values[1]),
+            _ => self.compressor.set_release_ms(self.values[2]),
+        }
+    }
+
+    fn get(&self, knob: usize) -> f32 {
+        self.values.get(knob).copied().unwrap_or(0.0)
+    }
+
+    /// Without a key it hears silence: it lets go of the sound, and then leaves it as it is.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        const SILENCE: [f32; CHUNK] = [0.0; CHUNK];
+        for (left, right) in left.chunks_mut(CHUNK).zip(right.chunks_mut(CHUNK)) {
+            let key = &SILENCE[..left.len()];
+            let _ = self
+                .compressor
+                .process_with_sidechain(&mut [left, right], &[key]);
+        }
+    }
+
+    fn process_with_key(&mut self, left: &mut [f32], right: &mut [f32], key: &[f32]) {
+        // The lengths are the same, as the rack hands them over. If they are not, nothing is changed.
+        let _ = self
+            .compressor
+            .process_with_sidechain(&mut [left, right], &[key]);
     }
 
     fn reset(&mut self) {

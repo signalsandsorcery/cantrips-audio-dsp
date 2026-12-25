@@ -179,7 +179,12 @@ fn tremolo(rate: u32) -> u64 {
     })
 }
 
+<<<<<<< HEAD
 /// The first five ready effects in a rack, with knobs turned, one switched off and on, one moved and one taken out.
+=======
+/// The ready effects in a rack, with knobs turned, one switched off and on, one moved and one taken out. The duck
+/// is the last of them. No key is given here, so it changes no bit, and the hash is the one of the five before it.
+>>>>>>> 3245e4b (Rack: a second input, and a duck that listens to it)
 fn rack(rate: u32) -> u64 {
     let mut rack = Rack::new(rate).unwrap();
     for &kind in &Kind::ALL[..5] {
@@ -225,6 +230,25 @@ fn later_rack(rate: u32) -> u64 {
             _ => {}
         }
         rack.process(left, right).unwrap();
+    })
+}
+
+/// The duck in a rack, listening to the noise of the right side as it comes in, with its knobs turned.
+fn duck(rate: u32) -> u64 {
+    let mut rack = Rack::new(rate).unwrap();
+    assert!(rack.insert(0, make(Kind::Duck, rate).unwrap()).is_ok());
+    let mut key = Vec::with_capacity(FRAMES);
+    played(|block, left, right| {
+        match block {
+            10 => assert!(rack.set(0, 0, 24.0) && rack.set(0, 1, 0.5)),
+            25 => assert!(rack.set(0, 2, 30.0)),
+            40 => assert!(rack.set_bypass(0, true)),
+            45 => assert!(rack.set_bypass(0, false) && rack.set(0, 0, 6.0)),
+            _ => {}
+        }
+        key.clear();
+        key.extend_from_slice(right);
+        rack.process_with_key(left, right, &key).unwrap();
     })
 }
 
@@ -289,6 +313,7 @@ fn every_effect_gives_the_recorded_bits() {
         ("tremolo", tremolo),
         ("rack", rack),
         ("later rack", later_rack),
+        ("duck", duck),
     ];
     for (name, effect) in effects {
         found.extend([44_100, 48_000].map(|rate| (name, rate, effect(rate))));
@@ -315,6 +340,8 @@ fn every_effect_gives_the_recorded_bits() {
         ("rack", 48_000, 0x6e40_b558_2524_6f31),
         ("later rack", 44_100, 0x2fec_9c99_9edb_b02c),
         ("later rack", 48_000, 0xed66_3aad_8162_5257),
+        ("duck", 44_100, 0x5d6f_eb22_8316_a1d9),
+        ("duck", 48_000, 0xb382_4d7d_867d_6873),
     ];
     let list = |all: &[(&str, u32, u64)]| {
         let lines = all.iter().map(|(n, r, h)| format!("{n} {r}: {h:#018x}\n"));

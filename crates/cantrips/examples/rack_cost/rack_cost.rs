@@ -6,6 +6,14 @@ use std::cell::RefCell;
 use std::hint::black_box;
 
 const RATE: u32 = 48_000;
+/// The effects that are measured: those that need no key.
+const FIVE: [Kind; 5] = [
+    Kind::Delay,
+    Kind::Chorus,
+    Kind::Filter,
+    Kind::Drive,
+    Kind::Tremolo,
+];
 /// An AudioWorklet block.
 const BLOCK: usize = 128;
 /// Blocks in one run of a case that plays.
@@ -97,19 +105,21 @@ impl Rig {
 /// Makes a case ready and plays it for a while. Returns how many units one [`run`] of it does, blocks of 128 frames
 /// or delay boxes, or 0 if there is no such case.
 ///
-/// The cases: 0 an empty rack; 1 to 5 one effect, the first five of `Kind::ALL` in its order; 6 those five; 7
-/// sixteen of them; 8 the five with a fade always under way; 9 making a delay box and dropping it; 10 making one and
-/// keeping it; 11 making one in memory that was taken at the start, while others go; 12 to 15 one effect, the
-/// equalizer, the compressor, the limiter and the reverb; 16 all nine.
+/// The cases: 0 an empty rack; 1 to 5 one effect, in the order of [`FIVE`]; 6 all five; 7 sixteen; 8 all five
+/// with a fade always under way; 9 making a delay box and dropping it; 10 making one and keeping it; 11 making one
+/// in memory that was taken at the start, while others go; 12 to 15 one effect, the equalizer, the compressor, the
+/// limiter and the reverb; 16 all nine that need no key.
+///
+/// The duck is not among them: it needs a key, and no case here has one yet.
 #[unsafe(no_mangle)]
 pub extern "C" fn prepare(case: u32) -> u32 {
     let kinds: Vec<Kind> = match case {
         0 | MAKING | KEEPING | RESERVED => Vec::new(),
-        1..=5 => vec![Kind::ALL[case as usize - 1]],
-        6 | 8 => Kind::ALL[..5].to_vec(),
-        7 => Kind::ALL[..5].iter().copied().cycle().take(16).collect(),
+        1..=5 => vec![FIVE[case as usize - 1]],
+        6 | 8 => FIVE.to_vec(),
+        7 => FIVE.iter().copied().cycle().take(16).collect(),
         12..=15 => vec![Kind::ALL[case as usize - 7]],
-        16 => Kind::ALL.to_vec(),
+        16 => Kind::ALL[..9].to_vec(),
         _ => return 0,
     };
     let Ok(mut rack) = Rack::new(RATE) else {

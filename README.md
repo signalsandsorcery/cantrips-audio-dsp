@@ -302,14 +302,18 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-- **Up to sixteen effects,** each with knobs by number. `rack::make` has nine ready: a delay, a chorus, a filter with a
-  sweep, a drive, a tremolo, an equalizer of three bands, a compressor, a limiter and a reverb. Your own go in beside
-  them: implement `rack::Effect`.
+- **Up to sixteen effects,** each with knobs by number. `rack::make` has ten ready: a delay, a chorus, a filter with a
+  sweep, a drive, a tremolo, an equalizer of three bands, a compressor, a limiter, a reverb and a duck. Your own go in
+  beside them: implement `rack::Effect`.
 - **The limiter's ceiling holds, and nothing adds gain by itself.** No sample leaves the limiter above its ceiling. A
   sound that stays under the ceiling, or under the compressor's knee, comes out as it went in, bit for bit (from the
   limiter 5 ms later). The compressor has a Gain knob, and it starts at 0 dB.
 - **It says how late it is.** The limiter looks 5 ms ahead, so it delays the sound by 5 ms. `Rack::latency` gives the
   sum in frames. Bypass keeps that time, so the figure changes only when such an effect is put in or taken out.
+- **A second input** (after 0.7.0): `process_with_key` lets every effect hear one more sound, the key, which is not
+  changed. The duck listens to it: it turns its sound down while the key is loud, as a bass makes room for a kick.
+  The other nine give the same bits with a key and without one. Which sound the key is, your app decides: take it
+  after the source's own effects and before its fader.
 - **Nothing clicks.** Each place fades over 10 ms when its effect is switched off or on, put in, moved or taken out. A
   new order is numbered at once and heard after that fade.
 - **Nothing is made or dropped while it plays.** `insert` takes a finished effect; one that was removed waits until
@@ -319,7 +323,8 @@ fn main() -> Result<(), Box<dyn Error>> {
   sound pass as it came, and `faults()` counts it.
 
 Not done: tempo (turn a note value into milliseconds yourself and set the knob), and making up for an effect that
-delays its sound while its place fades.
+delays its sound while its place fades. There is one key for a rack, with one channel, and nothing looks ahead in it.
+Nobody has heard the duck yet: its numbers are new.
 
 To hear the five, each on a sound of the synth kit, without it and with it:
 `cargo run --release -p cantrips-synth --example hear_effects -- <folder>` writes ten WAV files.

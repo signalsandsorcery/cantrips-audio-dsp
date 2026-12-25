@@ -45,6 +45,8 @@ fn audio_thread_calls_do_not_allocate() {
     let (mut left, mut right) = (vec![0.25; 256], vec![0.5; 256]);
     // Every kind is in the rack, and its place takes its turn below.
     let kinds = Kind::ALL.len();
+    // What the duck listens to: loud, silent and no number by turns.
+    let key: Vec<f32> = (0..256).map(|n| [0.9, 0.0, f32::NAN][n / 50 % 3]).collect();
 
     let before = CALLS.with(Cell::get);
     for n in 0..200 {
@@ -73,8 +75,16 @@ fn audio_thread_calls_do_not_allocate() {
         left.fill(0.25);
         right.fill(0.5);
         right[0] = f32::NAN;
-        assert!(rack.process(&mut left, &mut right).is_ok());
+        if n % 2 == 0 {
+            assert!(rack.process(&mut left, &mut right).is_ok());
+        } else {
+            assert!(rack.process_with_key(&mut left, &mut right, &key).is_ok());
+        }
         assert!(rack.process(&mut left, &mut right[..9]).is_err());
+        assert!(
+            rack.process_with_key(&mut left, &mut right, &key[..9])
+                .is_err()
+        );
         assert!(left.iter().chain(&right).all(|x| x.is_finite()));
     }
     let after = CALLS.with(Cell::get);

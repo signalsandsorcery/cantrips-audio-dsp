@@ -1,9 +1,9 @@
 //! A rack: up to sixteen effects in a row, with knobs by number, that can be changed while it plays.
 //!
 //! An effect is anything that implements [`Effect`]: it works on two sides in place and has numbered knobs, which its
-//! table of [`Knob`]s describes. Nine are ready in a box, from [`make`]: a delay, a chorus, a filter with a sweep, a
-//! drive, a tremolo, an equalizer of three bands, a compressor, a limiter and a reverb. [`Kind`] says what the knobs
-//! of each are. Your own go in beside them.
+//! table of [`Knob`]s describes. Ten are ready in a box, from [`make`]: a delay, a chorus, a filter with a sweep, a
+//! drive, a tremolo, an equalizer of three bands, a compressor, a limiter, a reverb and a duck. [`Kind`] says what
+//! the knobs of each are. Your own go in beside them.
 //!
 //! ```
 //! use cantrips::rack::{Kind, Rack, make};
@@ -31,6 +31,30 @@
 //!   [`move_to`](Rack::move_to) already means the new place.
 //! - **Before the first frame,** and after [`reset`](Rack::reset), everything holds at once. A rendering starts with
 //!   the whole chain.
+//!
+//! # A second input
+//!
+//! A rack can hear a second sound that it does not change: the **key**. [`Rack::process_with_key`] hands it to every
+//! effect, frame for frame with the sound. Most effects do not listen, and give the same bits with a key and
+//! without one. The duck listens: it turns its own sound down while the key is loud, as a bass makes room for a
+//! kick.
+//!
+//! ```
+//! use cantrips::rack::{Kind, Rack, make};
+//!
+//! let mut bass_rack = Rack::new(48_000).unwrap();
+//! bass_rack.insert(0, make(Kind::Duck, 48_000).unwrap()).ok().unwrap();
+//!
+//! let kick = [0.9_f32; 256];
+//! let (mut left, mut right) = ([0.25_f32; 256], [0.25_f32; 256]);
+//! bass_rack.process_with_key(&mut left, &mut right, &kick).unwrap();
+//! assert!(left[255] < 0.2);
+//! ```
+//!
+//! There is one key for a rack, with one channel: add the two sides of a stereo source and halve. Which sound it is,
+//! the app decides. Take it after the source's own effects and before its fader, so that a kick that is turned down
+//! in the mix still makes the same room. The key must be of the same frames as the sound: a key that comes a block
+//! late ducks a block late.
 //!
 //! # Nothing is made or dropped while it plays
 //!
@@ -61,6 +85,8 @@
 //!   place, gives out there the 5 ms it took in at its old place.
 //! - **An effect of your own that says it delays and does not implement [`Effect::delay`]** is early by that much
 //!   while it is switched off, and its fade mixes two sounds that are out of step.
+//! - The key has no place of its own in the chain, no knobs and no delay: every effect hears the same one, as it was
+//!   given. An effect cannot listen to the sound of another rack by itself, and nothing looks ahead in the key.
 //! - Tempo is not known here. Whoever holds the song turns a note value into milliseconds or Hz and sets the knob.
 
 mod effects;
@@ -163,6 +189,16 @@ pub trait Effect: Send {
     /// Works on both sides in place. They have the same length.
     fn process(&mut self, left: &mut [f32], right: &mut [f32]);
 
+    /// Works on both sides in place while it hears `key`: another sound, of the same length, with no NaN or
+    /// infinity in it. See [`Rack::process_with_key`].
+    ///
+    /// An effect that does not listen leaves this as it is: then it is [`process`](Self::process). One that
+    /// listens must, in `process`, do what it does for a silent key.
+    fn process_with_key(&mut self, left: &mut [f32], right: &mut [f32], key: &[f32]) {
+        let _ = key;
+        self.process(left, right);
+    }
+
     /// Forgets the sound that is still in it. The knobs stay.
     fn reset(&mut self);
 
@@ -192,7 +228,7 @@ pub trait Effect: Send {
 pub enum RackError {
     /// The sample rate is not within 8000 to 192000 Hz.
     SampleRate(u32),
-    /// The two sides do not have the same length.
+    /// The two sides, or the sides and the key, do not have the same length.
     UnevenLengths,
 }
 
@@ -202,7 +238,9 @@ impl fmt::Display for RackError {
             Self::SampleRate(rate) => {
                 write!(f, "sample rate {rate} Hz is not within 8000 to 192000 Hz")
             }
-            Self::UnevenLengths => write!(f, "the two sides do not have the same length"),
+            Self::UnevenLengths => {
+                write!(f, "the two sides and the key do not have the same length")
+            }
         }
     }
 }
@@ -284,6 +322,8 @@ pub struct Rack {
     started: bool,
     /// The sound before an effect, for a place that fades.
     dry: [[f32; CHUNK]; 2],
+    /// The key of the frames that are worked on, with silence for what is no number.
+    key: [f32; CHUNK],
     faults: u64,
 }
 
@@ -321,6 +361,7 @@ impl Rack {
             fade: (f64::from(DEFAULT_GLIDE_MS) * f64::from(sample_rate) / 1000.0 + 0.5) as usize,
             started: false,
             dry: [[0.0; CHUNK]; 2],
+            key: [0.0; CHUNK],
             faults: 0,
         })
     }
@@ -500,6 +541,37 @@ impl Rack {
     ///
     /// [`RackError::UnevenLengths`] if the two sides differ in length. Nothing has changed then.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) -> Result<(), RackError> {
+        self.run(left, right, None)
+    }
+
+    /// Processes both sides in place while every effect hears `key`: another sound, one channel, frame for frame
+    /// with the two sides. It is not changed. NaN and infinity in it count as silence. The module text says what
+    /// a key is for.
+    ///
+    /// An effect that listens hears silence in a call of [`process`](Self::process).
+    ///
+    /// # Errors
+    ///
+    /// [`RackError::UnevenLengths`] if the two sides and the key do not all have the same length. Nothing has
+    /// changed then.
+    pub fn process_with_key(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        key: &[f32],
+    ) -> Result<(), RackError> {
+        if key.len() != left.len() {
+            return Err(RackError::UnevenLengths);
+        }
+        self.run(left, right, Some(key))
+    }
+
+    fn run(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        key: Option<&[f32]>,
+    ) -> Result<(), RackError> {
         if left.len() != right.len() {
             return Err(RackError::UnevenLengths);
         }
@@ -516,7 +588,8 @@ impl Rack {
                 self.wait -= frames;
             }
             let to = done + frames;
-            self.chunk(&mut left[done..to], &mut right[done..to]);
+            let key = key.map(|key| &key[done..to]);
+            self.chunk(&mut left[done..to], &mut right[done..to], key);
             done = to;
         }
         if self.pending && self.wait == 0 {
@@ -586,7 +659,7 @@ impl Rack {
     }
 
     /// Up to [`CHUNK`] frames through the effects in the order that is heard.
-    fn chunk(&mut self, left: &mut [f32], right: &mut [f32]) {
+    fn chunk(&mut self, left: &mut [f32], right: &mut [f32], key: Option<&[f32]>) {
         for sample in left.iter_mut().chain(right.iter_mut()) {
             if !sample.is_finite() {
                 *sample = 0.0;
@@ -598,9 +671,17 @@ impl Rack {
             heard,
             heard_len,
             dry,
+            key: heard_key,
             faults,
             ..
         } = self;
+        // The key as the effects hear it: a copy, in which what is no number is silence.
+        let key = key.map(|key| {
+            for (heard, sample) in heard_key.iter_mut().zip(key) {
+                *heard = if sample.is_finite() { *sample } else { 0.0 };
+            }
+            &heard_key[..frames]
+        });
         let [dry_left, dry_right] = dry;
         let (dry_left, dry_right) = (&mut dry_left[..frames], &mut dry_right[..frames]);
         for index in &heard[..*heard_len] {
@@ -616,7 +697,13 @@ impl Rack {
                 let (unheard_left, unheard_right) = (&mut dry_left[..run], &mut dry_right[..run]);
                 unheard_left.copy_from_slice(now_left);
                 unheard_right.copy_from_slice(now_right);
-                slot.effect.process(unheard_left, unheard_right);
+                match key {
+                    Some(key) => {
+                        slot.effect
+                            .process_with_key(unheard_left, unheard_right, &key[..run]);
+                    }
+                    None => slot.effect.process(unheard_left, unheard_right),
+                }
                 slot.effect.delay(now_left, now_right);
                 slot.warm -= run;
                 if slot.warm == 0 {
@@ -654,7 +741,10 @@ impl Rack {
             let (dry_left, dry_right) = (&mut dry_left[..run], &mut dry_right[..run]);
             dry_left.copy_from_slice(left);
             dry_right.copy_from_slice(right);
-            slot.effect.process(left, right);
+            match key {
+                Some(key) => slot.effect.process_with_key(left, right, &key[..run]),
+                None => slot.effect.process(left, right),
+            }
             if slot.late > 0 {
                 // The sound that came in, as late as the effect's own: for the fade, and for when it is switched off.
                 slot.effect.delay(dry_left, dry_right);
