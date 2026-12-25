@@ -426,6 +426,66 @@ fn the_hats_metal_is_six_squares_that_begin_alike_at_every_hit() {
     assert_ne!(fingerprint(&first), fingerprint(&second));
 }
 
+/// While Metal is 0 the six squares stand still, which is most of what a hat costs. So a hat whose Metal is
+/// turned up later has the same metal in it as one whose Metal is turned up earlier, only later.
+#[test]
+fn the_hats_squares_stand_still_while_metal_is_0() {
+    let note = playing(60.0, 1.0);
+    // The metal of a long hat, with the level it has at each frame divided out, from the frame Metal goes to 1.
+    let metal_from = |turn: usize| -> Vec<f32> {
+        let mut hat = Hat::new(48_000, 0);
+        hat.start(&note);
+        (0..turn + 2_400)
+            .map(|n| {
+                let metal = if n < turn { 0.0 } else { 1.0 };
+                hat.tick(&note, &[1.0, 8_000.0, metal])[0] / hat.level()
+            })
+            .skip(turn)
+            .collect()
+    };
+    let (early, late) = (metal_from(1_000), metal_from(1_700));
+    // After a few milliseconds nothing of the noise is left in the filters.
+    let high = peak(&early[300..]);
+    assert!(high > 0.3, "{high}");
+    for n in 300..2_400 {
+        assert!(
+            (early[n] - late[n]).abs() < 1e-3 * high,
+            "frame {n}: {} and {}",
+            early[n],
+            late[n]
+        );
+    }
+}
+
+/// An instrument moves a control in small steps. So Metal turned up in the middle of a hit brings the squares in
+/// with no step higher than those the noise had just before.
+#[test]
+fn metal_turned_up_in_the_middle_of_a_hit_makes_no_click() {
+    let step = |x: &[f32]| {
+        x.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    };
+    for turn in [3_000usize, 4_800, 5_555, 7_001] {
+        let mut hats = Instrument::new(48_000, &Hat::TABLE, 1, |n| Hat::new(48_000, n))
+            .unwrap()
+            .without_limiter();
+        assert!(hats.set(Hat::DECAY, 1.0));
+        assert!(hats.note_on(NoteId(1), 60.0, 1.0, 0));
+        assert!(hats.set_at(Hat::METAL, 1.0, turn));
+        let (mut left, mut right) = (vec![0.0f32; 14_400], vec![0.0f32; 14_400]);
+        hats.process(&mut left, &mut right);
+        let (before, at) = (
+            step(&left[turn - 960..turn]),
+            step(&left[turn - 1..turn + 1_920]),
+        );
+        assert!(before > 0.1, "{before}");
+        assert!(at < 1.25 * before, "turned at {turn}: {at} after {before}");
+        // And the metal is there afterwards.
+        assert!(hats.get(Hat::METAL) == 1.0 && peak(&left[turn + 1_920..]) > 0.1);
+    }
+}
+
 #[test]
 fn every_hit_on_a_silent_kick_is_the_same_and_so_are_the_snares_tones() {
     for rate in RATES {

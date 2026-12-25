@@ -27,6 +27,10 @@
 //!   More samples catch more of the wave's peaks.
 //! - The squares are a little duller at 44 100 Hz than at 96 000 Hz, by about 2 dB in level: the oscillator
 //!   that keeps them clean loses some of its highest overtones near half the sample rate.
+//! - While **Metal** is 0 the squares stand still, and they begin when it leaves 0. An instrument moves a
+//!   control in small steps, so they come in softly. A voice that is ticked by hand with **Metal** jumping
+//!   from 0 to 1 in the middle of a hit gets all six edges at once: a step about twice as high as the
+//!   highest the sound has anyway.
 //! - The key does not change the drum.
 
 use crate::drum::{Hiss, PEAK, RISE, control, top};
@@ -114,9 +118,15 @@ impl Voice for Hat {
         let (decay, metal) = (get(Hat::DECAY), get(Hat::METAL));
         self.level.set(RISE, decay, 0.0, decay);
         let colour = get(Hat::COLOUR);
-        let squares: f32 = (self.metal.iter_mut().zip(METAL_HZ))
-            .map(|(square, hz)| square.tick(hz))
-            .sum();
+        // While Metal is 0 the squares stand still: nobody would hear them, and they are most of what a hat
+        // costs. Turned up in the middle of a hit, they go on from where they stood.
+        let squares: f32 = if metal > 0.0 {
+            (self.metal.iter_mut().zip(METAL_HZ))
+                .map(|(square, hz)| square.tick(hz))
+                .sum()
+        } else {
+            0.0
+        };
         // The square roots keep the whole as loud on the way from one to the other: the two have nothing in
         // common, so their powers add.
         let body = (1.0 - metal).sqrt() * self.hiss.tick() + metal.sqrt() * METAL_GAIN * squares;
