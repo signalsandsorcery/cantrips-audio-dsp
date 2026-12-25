@@ -117,6 +117,8 @@ struct Slot<V> {
     note: Playing,
     /// Counts the notes: a lower number is an older note.
     order: u64,
+    /// The frame the note began on, counted from the instrument's first.
+    from: u64,
 }
 
 /// Something that waits for its frame.
@@ -134,6 +136,8 @@ enum What {
     NoteOn { id: NoteId, key: f32, velocity: f32 },
     /// A key goes up.
     NoteOff { id: NoteId },
+    /// The note with this number ends: its key went up before the note was as long as the shortest may be.
+    End { order: u64 },
 }
 
 /// An instrument made of voices of one kind, the table's controls and a limiter.
@@ -169,6 +173,10 @@ pub struct Instrument<V> {
     limiter: Option<Limiter>,
     fade_frames: u32,
     order: u64,
+    /// The frame that is rendered next, counted from the instrument's first.
+    now: u64,
+    /// How long a note lasts at least, in frames.
+    shortest: u64,
     faults: u64,
     taken_away: u64,
 }
@@ -228,6 +236,7 @@ impl<V: Voice> Instrument<V> {
                 id: NoteId(0),
                 note: silent,
                 order: 0,
+                from: 0,
             })
             .collect();
         Ok(Self {
@@ -249,6 +258,8 @@ impl<V: Voice> Instrument<V> {
             ),
             fade_frames: ((FADE * rate_in_range(rate)) as u32).max(1),
             order: 0,
+            now: 0,
+            shortest: u64::from(rate) / 50,
             faults: 0,
             taken_away: 0,
         })
@@ -290,8 +301,26 @@ impl<V: Voice> Instrument<V> {
 
     /// Lets the key of note `id` go up `frame` frames into the next block. A note that is not held then is left
     /// alone. Returns false, and does nothing, if 256 notes and control changes are waiting already.
+    ///
+    /// A note lasts at least 20 ms: if its key goes up sooner, as with a tap on a phone, where down and up can
+    /// arrive on the same frame, the note ends when it is that old. [`set_shortest_note`](Self::set_shortest_note)
+    /// changes the time.
     pub fn note_off(&mut self, id: NoteId, frame: usize) -> bool {
         self.wait(frame, What::NoteOff { id })
+    }
+
+    /// Sets how long a note lasts at least, from 0 to 1 second. It is 0.02 at first: a tap whose key goes down
+    /// and up on the same frame would otherwise end before its voice has made a sound. With 0 every note ends
+    /// on the frame its key goes up, which is what a tune from a sequencer wants if it has notes shorter than
+    /// 20 ms. A value that is not a number is ignored.
+    ///
+    /// This is for instruments made with this kit. The sampler's `Pool` and an instrument of your own get the same
+    /// from `cantrips::held::Held`.
+    pub fn set_shortest_note(&mut self, seconds: f32) {
+        if !seconds.is_nan() {
+            self.shortest =
+                (f64::from(seconds.clamp(0.0, 1.0)) * f64::from(self.rate)).round() as u64;
+        }
     }
 
     /// Lets every key go up at the start of the next block, and forgets the notes that were waiting. Control
@@ -446,7 +475,7 @@ impl<V: Voice> Instrument<V> {
             while next < self.queue.len() && self.queue[next].frame <= done {
                 let event = self.queue[next];
                 next += 1;
-                self.apply(event);
+                self.apply(event, done);
             }
             // Up to the next note, the end of the block or a chunk, whichever comes first.
             let mut until = frames.min(done + CHUNK);
@@ -460,6 +489,7 @@ impl<V: Voice> Instrument<V> {
         for event in &mut self.queue {
             event.frame = event.frame.saturating_sub(frames);
         }
+        self.now += frames as u64;
         match &mut self.limiter {
             Some(limiter) => {
                 // It fails only for a wrong number of channels or unequal lengths.
@@ -499,21 +529,56 @@ impl<V: Voice> Instrument<V> {
             .retain(|event| matches!(event.what, What::Set { .. }));
     }
 
-    fn apply(&mut self, event: Event) {
+    /// Takes an event in, `done` frames into the block.
+    fn apply(&mut self, event: Event, done: usize) {
+        let now = self.now + done as u64;
         match (event.what, self.mode) {
             (What::Set { control, value }, _) => {
                 self.params.set(control, value);
             }
-            (What::NoteOn { id, key, velocity }, Mode::Poly) => self.poly_on(id, key, velocity),
-            (What::NoteOn { id, key, velocity }, Mode::Mono) => self.mono_on(id, key, velocity),
+            (What::NoteOn { id, key, velocity }, Mode::Poly) => {
+                self.poly_on(id, key, velocity, now)
+            }
+            (What::NoteOn { id, key, velocity }, Mode::Mono) => {
+                self.mono_on(id, key, velocity, now)
+            }
             (What::NoteOff { id }, Mode::Poly) => {
-                if let Some(slot) = self.held_slot(id) {
+                if let Some(index) = self.held_index(id) {
+                    self.end(index, done);
+                }
+            }
+            (What::NoteOff { id }, Mode::Mono) => self.mono_off(id, done),
+            (What::End { order }, _) => {
+                // A note that began in the meantime has another number, also in the same voice.
+                let slot = self.slots.iter_mut().find(|slot| slot.order == order);
+                if let Some(slot) = slot.filter(|slot| slot.state == State::Held) {
                     slot.voice.release();
                     slot.state = State::Released;
                 }
             }
-            (What::NoteOff { id }, Mode::Mono) => self.mono_off(id),
         }
+    }
+
+    /// The key of the note in this slot went up, `done` frames into the block. The note ends now, or when it is as
+    /// long as the shortest may be.
+    fn end(&mut self, index: usize, done: usize) {
+        let (order, until) = (
+            self.slots[index].order,
+            self.slots[index].from + self.shortest,
+        );
+        let wait = until.saturating_sub(self.now) as usize;
+        // With no room to wait in, it ends now.
+        if wait <= done || !self.wait(wait, What::End { order }) {
+            let slot = &mut self.slots[index];
+            slot.voice.release();
+            slot.state = State::Released;
+        }
+    }
+
+    fn held_index(&self, id: NoteId) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| slot.state == State::Held && slot.id == id)
     }
 
     fn held_slot(&mut self, id: NoteId) -> Option<&mut Slot<V>> {
@@ -522,7 +587,7 @@ impl<V: Voice> Instrument<V> {
             .find(|slot| slot.state == State::Held && slot.id == id)
     }
 
-    fn poly_on(&mut self, id: NoteId, key: f32, velocity: f32) {
+    fn poly_on(&mut self, id: NoteId, key: f32, velocity: f32, now: u64) {
         if let Some(slot) = self.held_slot(id) {
             slot.voice.release();
             slot.state = State::Released;
@@ -534,11 +599,13 @@ impl<V: Voice> Instrument<V> {
             hz: hz(key),
             velocity,
         };
-        self.start(index, id, note);
+        self.start(index, id, note, now);
     }
 
     /// One-voice playing, key down.
-    fn mono_on(&mut self, id: NoteId, key: f32, velocity: f32) {
+    fn mono_on(&mut self, id: NoteId, key: f32, velocity: f32, now: u64) {
+        // With no key down, a note that still counts as held only waits for its shortest time to pass.
+        let none_down = self.held_count == 0;
         self.forget(id);
         if self.held_count == HELD_KEYS {
             self.held.copy_within(1.., 0);
@@ -549,11 +616,11 @@ impl<V: Voice> Instrument<V> {
 
         match self.lead.map(|index| (index, self.slots[index].state)) {
             // A key is held already: only the pitch changes, and the glide takes it there.
-            Some((index, State::Held)) => self.slots[index].note.key = key,
+            Some((index, State::Held)) if !none_down => self.slots[index].note.key = key,
             other => {
                 // A new note. If the last one still rings, it goes on in the same voice and glides from there.
                 let index = match other {
-                    Some((index, State::Released)) => index,
+                    Some((index, State::Released | State::Held)) => index,
                     _ => {
                         self.glide.jump(key);
                         self.free_slot()
@@ -566,14 +633,14 @@ impl<V: Voice> Instrument<V> {
                     hz: hz(pitch),
                     velocity,
                 };
-                self.start(index, id, note);
+                self.start(index, id, note, now);
                 self.lead = Some(index);
             }
         }
     }
 
     /// One-voice playing, key up.
-    fn mono_off(&mut self, id: NoteId) {
+    fn mono_off(&mut self, id: NoteId, done: usize) {
         let was_newest = self.held_count > 0 && self.held[self.held_count - 1].0 == id;
         if !self.forget(id) || !was_newest {
             return;
@@ -589,8 +656,7 @@ impl<V: Voice> Instrument<V> {
             // Back to the newest key that is still down.
             slot.note.key = self.held[self.held_count - 1].1;
         } else {
-            slot.voice.release();
-            slot.state = State::Released;
+            self.end(index, done);
         }
     }
 
@@ -618,7 +684,7 @@ impl<V: Voice> Instrument<V> {
         }
     }
 
-    fn start(&mut self, index: usize, id: NoteId, note: Playing) {
+    fn start(&mut self, index: usize, id: NoteId, note: Playing, now: u64) {
         self.order += 1;
         let slot = &mut self.slots[index];
         slot.voice.start(&note);
@@ -626,6 +692,7 @@ impl<V: Voice> Instrument<V> {
         slot.id = id;
         slot.note = note;
         slot.order = self.order;
+        slot.from = now;
     }
 
     /// A slot for a new note. If as many notes sound as there may be, one of them is taken away first.

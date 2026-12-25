@@ -1,5 +1,158 @@
 # Changelog
 
+## 0.7.0 (2026-12-25)
+
+### Added
+
+- `meter::level_link`: a level's way from the thread that measures to the
+  thread that shows it, with no lock. `LevelMeter::write_to` hands a
+  `LevelWriter` each channel's peak and RMS, and a `LevelReader` on another
+  thread takes them. No peak is lost and none is given twice: a look gives
+  the highest sample since the look before.
+- `cantrips-synth`: `Click`, the three sounds of a metronome: a tone of
+  25 ms for the first beat of a bar, one for the first beat of a group
+  inside it (the fourth eighth of a 6/8 bar), and one for the other beats.
+  They are made once at a sample rate and are the same bits on every
+  platform, with or without `portable-math`. Each begins and ends on a
+  sample that is exactly 0. The sound is new and has not been judged by ear
+  yet.
+- `math::sinf_everywhere`: the sine that is the same on every platform,
+  whatever the feature says, for what is made once before audio starts.
+- `cantrips-synth`: three drums, each a voice with a table of controls.
+  `Kick` is a sine whose pitch falls to its tune, with the knock of a
+  beater. `Snare` is the two tones of its skins and noise for the wires,
+  which lasts twice as long as the tones. `Hat` is noise from a high band,
+  or six square waves that are out of tune with each other, or a mix. At
+  their defaults and full velocity each has its largest sample at about
+  half of full level: the kick exactly, the snare and the hat in the middle
+  of many hits, since their noise differs from hit to hit. The sounds are
+  new and have not been judged by ear yet.
+- `cantrips-synth`: `render` plays one note of any voice into two buffers
+  before audio starts, for a drum machine or a demo that plays its sounds
+  from memory. The samples are those an `Instrument` gives for the note. The
+  last one is always exactly 0: a sound that is cut at a length is faded
+  out over its last 5 ms.
+- `math::PORTABLE` says whether the maths is the pinned portable one, so
+  that a test of written-down bits can run where they hold.
+
+### Changed
+
+- `Stretch`: a drum hit that has silence before it is now heard on its exact
+  frame at every speed. It was 4 ms early when the recording was slowed down
+  and up to 4 ms late when it was sped up. A recording with such hits sounds
+  different by that much. `examples/stretch_place.rs` counts for each hit
+  whether it is missing, played a second time, or more than 5 ms early or
+  late.
+- `Stretch`: a stretched recording does not have the same samples as with
+  0.6.0. A hit after silence moves, and the three fixes below each lay the
+  sound around hits differently. Do not compare files rendered before and
+  after. At its own speed and pitch it is still the recording itself, bit
+  for bit.
+- `cantrips-synth`: a note of an `Instrument` lasts at least 20 ms. A tap
+  whose key goes down and up on the same frame was silent with most voices:
+  the note ended where it began. Now it ends when it is 20 ms old.
+  `Instrument::set_shortest_note` changes the time; 0 gives the old way. A
+  tune with notes shorter than 20 ms sounds different by this: set 0 for it.
+
+### Fixed
+
+- `Stretch`: drum hits over a synth bass lost their place at every speed,
+  slowed down and sped up. A saw wave has an edge in every turn, and below
+  100 Hz each edge was taken for a hit. With the two fixes below alone, of
+  116 clicks 60 ms apart over a saw bass at E1, C2, G2 and the two together,
+  62 were still played a second time at half the speed and all were far from
+  their time, up to 360 ms; at 1.5 times the speed 23 were missing. Tones
+  that beat did the same: three plain tones at 220, 277 and 330 Hz. Now a
+  hit must also be three times as strong as the strongest 2 ms in the 25 ms
+  before it, and what comes again within 25 ms is the sound itself. Clicks,
+  drums and kicks over a saw and a square at E1, C2 and G2 (41, 65 and 98
+  Hz) are each played once from half the speed to 1.5 times the speed, and
+  within 5 ms of their time but for one kick of 56, which is 5.2 ms off.
+  Over two saws through a low-pass at each of those notes they are too; over
+  the fifth C2 with G2 one click of 29 was 108 ms from its time at half the
+  speed. Still wrong: a saw below 41 Hz, whose edges are more than 25 ms
+  apart. The known limits say what happens there. 0.6.0 has the fault too. A
+  recording with a low bass or a chord in it sounds different by this. All
+  hits in these entries are counted with the recording on one side: the
+  known limits say how, and what that leaves open.
+- `Stretch`: hits close together were played two or three times when the
+  recording was slowed down, and the sound ran ahead of its time. At half
+  the speed 187 of 240 clicks 40 ms apart were played a second time, 184 of
+  190 strokes of a snare roll with a stroke every 50 ms, and 155 of 160
+  hi-hats 60 ms apart. The clicks came up to 402 ms early. The stretch plays
+  short pieces of the recording that overlap, and a piece laid towards the
+  next hit began before the one just heard. In a roll of strokes that ring
+  into each other a piece could also begin ahead of its place and go on from
+  there. Now each of them is played once and within 5 ms of its time at 0.5
+  and 0.7 of the speed, and so are the strokes of a roll with a stroke every
+  40 ms. Clicks 50 to 100 ms apart are each played once as well. Hits closer
+  than about 35 ms still run ahead: see the known limits.
+- `Stretch`: sped up, hits less than about 45 ms apart came more slowly than
+  asked: the pieces fell behind their place. At 1.5 times the speed 55 of
+  240 clicks 40 ms apart were missing, and the others were up to 312 ms from
+  their time. A cut needed a whole fade clear of hits on each side, and
+  there was not that much room. Now, at speeds over 1, a hit may lie in the
+  first quarter of what fades out or come in the last quarter of what fades
+  in. Such a hit is quieter in its first frames: by up to 2 dB in the rolls
+  that were measured at 1.2 and 1.5 times the speed, and by up to 4.5 dB for
+  a click over a tone. Clicks 40 ms apart and a roll with a stroke every 50
+  ms are each played once and within 5 ms at 1.2 and 1.5 times the speed. At
+  twice the speed none of them is missing, and 75 of 240 clicks are 5 to 11
+  ms from their time. A recording that is sped up does not have the same
+  samples as before.
+- The module text of `cantrips::stretch` named an author of its method with
+  the wrong first letter: it is W. Verhelst and M. Roelands.
+
+### Known limits
+
+- `Stretch`: a fast roll and a very low bass are not slowed down evenly. A
+  roll with hits closer than about 35 ms, or a saw or pad bass note as low
+  as C1 (33 Hz) under the drums, runs ahead of its time when it is slowed
+  down: up to a third of a second at half the speed, and then it stays
+  ahead. No hit is missing. Counted: of 325 clicks 30 ms apart none is
+  missing and none is played a second time at half the speed, and all are
+  early, the furthest by 324 ms. Over a saw at C1, 14 of 28 kicks are more
+  than 5 ms from their time at half the speed, the furthest 329 ms early,
+  and 3 of 58 clicks are played a second time. The cause: a piece goes
+  straight on where a hit lies in what fades out, so that no hit is played
+  twice, and with a hit in every piece the sound plays at its own speed.
+  0.6.0 ran ahead further and played half or more of such hits twice. With
+  hits 40 ms apart, and over a bass from E1 (41 Hz) up, hits keep their
+  time.
+- `Stretch`: at twice the speed a roll with a hit every 30 ms loses hits: 45
+  of 325 clicks are missing, and others are up to 153 ms from their time. At
+  1.5 times the speed none is missing and almost a third are 5 to 10 ms off.
+- `Stretch`: a flam keeps its own gap. Two strokes 15 or 25 ms apart stay as
+  far apart as they are in the recording when it is slowed down: at half the
+  speed the second stroke comes early by about the gap, to within 4 ms. None
+  is missing and none is played a second time.
+- `Stretch`: how the hits in this file are counted.
+  `examples/stretch_place.rs` reads where the samples of each hit went. A
+  hit is missing if no place of the output has a quarter of it, played a
+  second time if two places 2 ms apart have half of it each, and early or
+  late by where the most of it is. That says where the samples went, not
+  what an ear makes of them. It is counted with the recording on one side.
+  On both sides a recording is twice as loud to the stretch, and where it
+  has changes near -60 dB, the tail of a drum or a low tone, some pieces are
+  then laid elsewhere: in about one run in twenty of the example's tables,
+  which mark those runs.
+- `Stretch`: a hit less than 25 ms after another one is an attack only if
+  it is three times as strong, about 5 dB.
+- `Stretch`: a low note that sounds on does not keep its level. A saw at
+  E1 (41 Hz) dips by 1.2 to 3.6 dB, 7 to 50 times a second, from half the
+  speed to 1.5 times the speed. No partial is lost. At A1 the dips are
+  under 1 dB, and from C2 up there are none.
+- `Stretch`: before a new note the one that sounds can dip: for plucked
+  saw notes from E1 to A2 by 2 to 10 dB at the worst of sixteen notes, in
+  the 120 to 20 ms before the next note. At A2 a dip lasts about 15 ms.
+  `cargo run --release -p cantrips --example stretch_bass` measures both,
+  and the example `stretch_run_up` this one alone.
+- `cantrips-synth`: the click and the three drums are new sounds that
+  nobody has judged by ear. The hat's largest sample is about 1.3 dB higher
+  at 96 000 Hz than at 48 000 Hz, at the same loudness, and its squares are
+  about 2 dB lower at 44 100 Hz than at 96 000 Hz.
+- `cantrips-synth` is still 0.1.0 and is not on crates.io.
+
 ## 0.6.0 (2026-12-24)
 
 ### Added

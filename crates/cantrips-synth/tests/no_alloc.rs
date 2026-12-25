@@ -12,7 +12,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use cantrips_synth::{
-    Envelope, Filter, Glide, Lfo, LfoShape, Mode, Noise, NoteId, Oscillator, Params, Shape,
+    Envelope, Filter, Glide, Hat, Instrument, Kick, Lfo, LfoShape, Mode, Noise, NoteId, Oscillator,
+    Param, Params, Shape, Snare, Voice,
 };
 use util::{Lcg, TABLE, classic};
 
@@ -124,6 +125,37 @@ fn playing_never_allocates() {
         }
     });
     assert_eq!(calls, 0);
+}
+
+/// Hits a drum of each kind many times, also while it rings, with every control on the move and with controls
+/// that are missing.
+fn hits<V: Voice, const N: usize>(make: impl FnMut(usize) -> V, table: [Param; N]) -> usize {
+    let mut drums = Instrument::new(48_000, &table, 2, make).unwrap();
+    let mut alone = Instrument::new(48_000, &[], 1, |_| Kick::new(48_000)).unwrap();
+    let (mut left, mut right) = (vec![0.0f32; 128], vec![0.0f32; 128]);
+    let mut random = Lcg(11);
+    audio_thread(|| {
+        for _ in 0..1_500 {
+            if random.below(3) == 0 {
+                let id = NoteId(random.below(4) as u64);
+                drums.note_on(id, 60.0, random.unit(), random.below(128));
+                drums.note_off(id, random.below(256));
+                alone.note_on(id, 36.0, 1.0, 0);
+            }
+            let control = random.below(N + 1);
+            drums.set_position(control, random.unit());
+            drums.set(control, f32::NAN);
+            drums.process(&mut left, &mut right);
+            alone.process(&mut left, &mut right);
+        }
+    })
+}
+
+#[test]
+fn the_drums_never_allocate() {
+    assert_eq!(hits(|_| Kick::new(48_000), Kick::TABLE), 0);
+    assert_eq!(hits(|n| Snare::new(48_000, n), Snare::TABLE), 0);
+    assert_eq!(hits(|n| Hat::new(48_000, n), Hat::TABLE), 0);
 }
 
 #[test]

@@ -4,6 +4,9 @@
 //! note would end where it begins, and nobody would hear it. [`Held`] keeps a note going for at least 20 ms, however short the
 //! tap was. It makes no sound itself, so it goes with a [`Pool`](crate::sampler::Pool) and with any other instrument.
 //!
+//! It is for the sampler and for an instrument of your own. An `Instrument` of the synth kit, `cantrips-synth`, has the
+//! same rule built in and needs no `Held`.
+//!
 //! ```
 //! use cantrips::held::Held;
 //!

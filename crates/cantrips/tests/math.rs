@@ -12,6 +12,20 @@ const PORTABLE: bool = cfg!(any(
     ))
 ));
 
+#[test]
+fn the_seam_says_which_source_it_has() {
+    assert_eq!(math::PORTABLE, PORTABLE);
+    // The sine for what is made once is the portable one in every build.
+    let mut x = -7.0f32;
+    while x < 7.0 {
+        assert_eq!(math::sinf_everywhere(x).to_bits(), libm::sinf(x).to_bits());
+        if PORTABLE {
+            assert_eq!(math::sinf(x).to_bits(), math::sinf_everywhere(x).to_bits());
+        }
+        x += 0.001;
+    }
+}
+
 fn steps(a: f32, b: f32) -> u32 {
     if a == b {
         0

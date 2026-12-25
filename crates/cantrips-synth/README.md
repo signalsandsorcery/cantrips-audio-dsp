@@ -97,6 +97,9 @@ write your voice with `tick` and read it like the idea: `filter.tick(osc.tick(no
 | `Glide` | A value that moves to its target in a set time. | the time |
 | `hz(key)`, `ratio(semitones)` | A key number as a frequency, a number of semitones as a factor. | |
 | `Param`, `Params` | A table of controls (id, name, range, unit, curve, default) and their smoothed values. | |
+| `Click` | The three sounds of a metronome, 25 ms each: for the first beat of a bar, for the first beat of a group in it, and for the others. Made once at a sample rate, the same bits on every platform; you add them into your output on the beat. New, and not judged by ear yet. | the sample rate |
+| `Kick`, `Snare`, `Hat` | Three voices that are written already, each a drum: a bass drum (a sine whose pitch falls, and the beater's knock), a snare (the two tones of its skins, and noise for the wires) and a hi-hat (noise, or six squares out of tune, from a high band). At their defaults and full velocity each has its largest sample at about half of full level. New, and not judged by ear yet. | each has a table of its own: `Kick::TABLE` and so on |
+| `render` | One note of any voice as samples, made before audio starts, for a sound that is then played from memory. They are the samples an instrument gives for that note, and the last one is always exactly 0. | a `Note`: key, velocity, how long it is held, and the most seconds |
 
 A setter that gets the values it already has returns after a comparison, so a voice may call `filter.set` and
 `env.set` at every sample.
@@ -114,6 +117,9 @@ A setter that gets the values it already has returns after a comparison, so a vo
 - **Exact frames.** `note_on(id, key, velocity, frame)` and `note_off(id, frame)` name a frame of the next
   `process` call. `set_at(control, value, frame)` does the same for a control, so a tune can turn a knob exactly
   on a beat. Up to 256 notes and control changes can wait; one more is refused with `false`.
+- **A tap is heard.** A note lasts at least 20 ms. On a phone a key can go down and up on the same frame; the
+  note then ends when it is 20 ms old. `set_shortest_note(seconds)` changes the time, and 0 ends every note on
+  the frame its key goes up.
 - **One voice with glide.** `set_mode(Mode::Mono)` and `set_glide(seconds)`. A key pressed while another is held
   changes the pitch and does not start the envelope again. When it is let go, the pitch returns to the newest of
   the keys still held (it remembers 8).
@@ -145,9 +151,21 @@ cargo run -p cantrips-synth --example step1_oscillator
 | 4 | [`step4_modulation`](examples/step4_modulation.rs) | An envelope opens the filter. An LFO makes vibrato. |
 | 5 | [`step5_voices`](examples/step5_voices.rs) | One voice becomes an instrument: chords, and a 17th note. |
 
+Two more programs write sound files to listen to. They open no sound device.
+
+```sh
+cargo run --release -p cantrips-synth --example hear_drums -- <folder>
+cargo run --release -p cantrips-synth --example hear_effects -- <folder>
+```
+
+[`hear_drums`](examples/hear_drums.rs) writes each drum alone, each of its controls at both ends, and a beat of all
+three. [`hear_effects`](examples/hear_effects.rs) writes a sound without and with each of the five effects of
+`cantrips::rack`.
+
 ## What was measured
 
-All of this is tested at 44.1 and 48 kHz. "Measured" means that a test computes it at every run.
+The parts and the instrument are tested at 44.1 and 48 kHz, the drums and `render` at 96 kHz as well, and the click
+from 8 to 192 kHz. "Measured" means that a test computes it at every run.
 
 **False tones.** A saw has harmonics without end. Those above half the sample rate cannot be stored and come back
 as tones that are no part of the note. The table gives the loudest of them at 48 kHz, in dB under the note's
@@ -194,6 +212,20 @@ sample for sample like a new instrument.
 above the ceiling. A chord of six notes sounds the same with and without the limiter, bit for bit, while it stays
 under the ceiling; twice as loud, the one without is the quiet one times two, far above the ceiling.
 
+**The drums.** Each is silent until it is hit, comes up within a millisecond and ends by itself. `Decay` is the
+time in which the level falls by 60 dB. The kick's pitch begins high and falls to its tune in the time that is
+set. The snare's two tones die in half the time of its wires. The hat lies above its `Colour`. A hit on a drum
+that still rings makes no step. At their defaults each has its largest sample at about half of full level. Blocks
+of any size give the same samples, and a test holds the samples that were written down. None of this says that
+they sound like drums: nobody has listened yet.
+
+**The click.** Each of the three sounds is 25 ms long, begins and ends on a sample that is exactly 0, rises for a
+millisecond and falls with no step. From 22 kHz up its energy is the same at every rate, to 3 %, and a test holds
+the samples that were written down.
+
+**`render`.** It gives the samples that an `Instrument` gives for the same note. A sound that is cut at a length
+is faded to exact silence over its last 5 ms, and the longest sound is a minute.
+
 ## Memory and cost
 
 An `Instrument` allocates once, in `new`. For 16 notes it holds 32 voices; with the voice of the tests (an
@@ -215,14 +247,16 @@ The cost of one voice has not been measured on a quiet machine yet. `tests/speed
 - One-voice playing takes the newest key. There is no "lowest key" or "highest key" rule.
 - The controls move in a straight line in their own unit, so a cutoff that glides from 100 Hz to 10 kHz moves
   fastest, in octaves, at its start.
-- It is built for wasm32, but nothing in this repository runs it there.
+- Its tests also run as wasm32 in headless Chrome, with the rest of the repository's. Nothing here plays it through
+  a browser's audio.
 
 ## Where the methods come from
 
 Everything here was written for this crate from published papers and books. Each module's text names its
 sources: the rounding of jumps and corners in the oscillator (Välimäki and Huovilainen 2007; Välimäki, Pekonen and
-Nam 2012; Esqueda, Välimäki and Bilbao 2016), the filter (Zavalishin 2012; Simper 2013; Wishnick 2014) and the
-noise (Marsaglia 2003).
+Nam 2012; Esqueda, Välimäki and Bilbao 2016), the filter (Zavalishin 2012; Simper 2013; Wishnick 2014), the
+noise (Marsaglia 2003) and the drums (Reid's articles on drum synthesis in Sound On Sound, 2002; Werner, Abel and
+Smith 2014). The drums' recipes and numbers, and the click, are this crate's own.
 
 ## Licence
 

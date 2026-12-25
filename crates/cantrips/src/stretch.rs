@@ -21,7 +21,7 @@
 //!
 //! # Method
 //!
-//! Waveform-similarity overlap-add, after W. Verhelst and S. Roelands, "An overlap-add technique based on waveform
+//! Waveform-similarity overlap-add, after W. Verhelst and M. Roelands, "An overlap-add technique based on waveform
 //! similarity (WSOLA) for high quality time-scale modification of speech", ICASSP 1993.
 //!
 //! The output is made of short pieces of the sound, 35 ms long, that overlap by half. Each piece fades in as the one
@@ -30,9 +30,22 @@
 //! samples themselves are only copied. Both channels are read from the same place, so the stereo picture stays.
 //!
 //! **An attack is heard once, whole and at its time.** Pieces that are laid by likeness alone can play a drum twice, or fade
-//! across it. So the sound a little ahead is searched for attacks, and pieces are laid towards one until it falls on its
-//! exact time, or within 4 ms of it where that fits better. While it is heard nothing is faded, and no later piece goes back
-//! before it.
+//! across it. So the sound a little ahead is searched for attacks, and pieces are laid towards one. After silence it falls
+//! on its exact time. Where something sounds before it, the piece that brings it begins within 4 ms of the exact place,
+//! where it agrees best with what sounds, and the attack is that much early or late. While it is heard nothing is faded,
+//! and no later piece goes back before it. Sped up, there is less room: an attack may then lie in the first quarter of
+//! what fades out, or come in the last quarter of what fades in.
+//!
+//! **That needs room between the attacks.** A roll with hits closer than about 35 ms, or a saw or pad bass note as low
+//! as C1 under the drums, is not slowed down evenly: the sound runs ahead, up to a third of a second at half speed,
+//! and then stays ahead. No hit is missing. Sped up to twice the speed, a roll with a hit every 30 ms loses hits. The
+//! limits below have the figures.
+//!
+//! An attack is a place where the sound's change from frame to frame gets six times stronger, from the 10 ms before it
+//! to the 2 ms after it, and three times stronger than the strongest 2 ms in the 25 ms before it. The second part is
+//! for waves with an edge in every turn, such as a saw bass, and for tones that beat: what comes again within 25 ms is
+//! the sound itself and no attack. Both rules and their numbers are this crate's own, found by measuring, and are not
+//! from the paper.
 //!
 //! **Another pitch** is a second step. The pieces are laid so that the result lasts longer by as much as the pitch goes up,
 //! and that result is then read faster by the same amount, with the sampler's windowed sinc between its samples. Upwards,
@@ -52,8 +65,72 @@
 //!   other values are clamped.
 //! - A new speed is heard after at most two overlaps, 35 ms. A new pitch is heard at once, and until the next overlap it
 //!   moves the speed with it.
+//! - An attack with sound before it is up to 4 ms from its time, and more often near 4 than near nought: what sounds
+//!   agrees best with going straight on. `examples/stretch_place.rs` measures it. An attack after silence is on its frame.
 //! - An attack that is less than about 8 dB stronger than what sounds before it is not looked for, and can sound twice when
-//!   it is slowed down. So can one of several attacks within a few hundredths of a second.
+//!   it is slowed down.
+//! - Attacks 40 ms apart and more, with silence or noise between them, are each played once and within 5 ms of their
+//!   time from half the speed to 1.5 times the speed. One exception was counted: in a roll with a stroke every 40 ms
+//!   one stroke in eleven is up to 7 ms off at 1.5 times the speed. `examples/stretch_place.rs` counts all of this, and
+//!   what follows, in five recordings of each kind.
+//! - Hits closer than a piece is long are not slowed down evenly. With an attack in every piece, the pieces go straight
+//!   on, one after another, so that no attack is played twice: the sound then plays at nearly its own speed and runs
+//!   ahead of its time, and it stays ahead, since going back would play attacks again. Of 325 clicks 30 ms apart none
+//!   is missing and none is played a second time at half the speed, but every one is early, the furthest by 324 ms, and
+//!   by 264 ms at 0.7 of the speed: the first clicks come every 35 ms where 60 were asked, until the sound is some 150
+//!   ms of the recording ahead. Sped up, 30 ms is too close in another way: at 1.2 times the speed all are within 5 ms,
+//!   at 1.5 times almost a third are 5 to 10 ms off, and at twice the speed 45 are missing and others are up to 153 ms
+//!   from their time.
+//! - Sped up, an attack may lie where a fade begins or ends, and is then quieter in its first frames: by up to 2 dB in
+//!   the rolls that were measured at 1.2 and 1.5 times the speed and 3.3 dB at twice the speed, and for a click over a
+//!   tone, 40 ms after the click before, by up to 4.5 dB at 1.5 times the speed and 5 dB at twice.
+//! - At twice the speed attacks less than about 60 ms apart are too many for pieces of 35 ms: of 240 clicks 40 ms apart
+//!   none is missing, and 75 are 5 to 11 ms from their time. In a roll with a stroke every 40 ms a quarter are up to 13
+//!   ms off.
+//! - Under E1 (41 Hz) a saw bass still takes hits from their time. Its edges are more than 25 ms apart, and so each is
+//!   taken for an attack: a saw, or two saws through a low-pass. To the search that is a roll, and slowed down the
+//!   sound runs ahead in the same way. Over a saw at C1, 33 Hz, 14 of 28 kicks are more than 5 ms from their time at
+//!   half the speed, the furthest 329 ms early. None is missing, and of 58 clicks 3 are played a second time. Sped up,
+//!   a tenth to a third of the hits are up to 17 ms off. Looking back further would mend it and break a roll with a
+//!   stroke every 30 to 40 ms, which is the same thing to the search: a pulse 33 times a second. A square wave has two
+//!   edges in a turn and is safe an octave lower. From E1 up, clicks, drums and kicks over a saw, a square and two saws
+//!   through a low-pass are each played once and within 5 ms of their time from half the speed to 1.5 times the speed,
+//!   and so are clicks over a chord of plain tones from 0.7 of the speed. Two of some 2,700 were not: one kick over a
+//!   square was 5.2 ms off, and one click over two saws a fifth apart, C2 and G2, through a low-pass was 108 ms from
+//!   its time at half the speed.
+//! - A low note that sounds on does not keep its level. One turn of the low E of a bass, 41 Hz, is 24 ms long, and a
+//!   piece's place is looked for within 16 ms: often no place there agrees, two pieces meet out of step, and for a
+//!   moment the note is quieter. A saw at E1 dips by 1.2 to 3.6 dB, 7 to 50 times a second, from half the speed to
+//!   1.5 times the speed, and a sine by 0.5 to 1.2 dB. No partial is lost: averaged over time the first three are
+//!   0.1 to 1.2 dB down. At A1, 55 Hz, the dips are under 1 dB, and from C2, 65 Hz, up there are none.
+//! - Before a new note the one that sounds can dip. Plucked saw notes, 750 ms apart, were measured from E1 to A2 at
+//!   five speeds: in the 120 to 20 ms before the next note the level was 0.3 to 6 dB under the recording's for the
+//!   middle one of sixteen notes and 2 to 10 dB for the worst. At A2 a dip lasts about 15 ms and lies 16 to 90 ms
+//!   before the new note. It has two causes. What is compared to find a piece's place reaches 35 ms ahead: a new
+//!   note in there is louder than the one that sounds and says alone where the piece is laid, and the note that
+//!   sounds meets itself out of step. And a piece towards an attack is laid within 4 ms of the exact place: under
+//!   about 125 Hz that is less than one turn of the note, and there may be no place that agrees.
+//!   `examples/stretch_run_up.rs` and `examples/stretch_bass.rs` measure it.
+//! - A flam keeps its own gap. Two strokes 15 or 25 ms apart are closer than a piece is long: slowed down, they stay as
+//!   far apart as they are in the recording, and the pair as a whole is at its time. Many will want exactly that; who
+//!   wants the gap stretched too does not get it: at half the speed the second stroke comes early by the gap, and by up
+//!   to 4 ms more. None is missing and none is played a second time, over a saw, over a square and over nothing.
+//! - How the hits above are counted: `tests/stretch_hits` reads where the samples of each hit went, for the tests and
+//!   for `examples/stretch_place.rs`. A hit is its first 5 ms. It is missing if no place of the output has a quarter of
+//!   it, played a second time if two places 2 ms and more apart have half of it each, and early or late by where the
+//!   most of it is. That says where the samples went, not what an ear makes of them. Every count of hits here is
+//!   of a recording on one side.
+//! - The stretch is not indifferent to level. It has two fixed levels: under one a piece is silent, and under the
+//!   other, about -60 dB, a change is too faint to be an attack. A recording with changes near the second one, the tail
+//!   of a drum or a tone of 55 Hz, can be laid differently when it is 6 dB louder, as it is to the stretch when it is
+//!   on both sides and not on one. In the tables of `examples/stretch_place.rs` that happens in about one run in
+//!   twenty, and those runs are marked there.
+//! - A hit less than 25 ms after another one is an attack only if it is three times as strong, about 5 dB.
+//! - A chord under hits is laid by likeness alone, and no place fits three tones at once: for a moment the chord of
+//!   plain tones at 220, 277 and 330 Hz is up to 5 dB quieter, sped up.
+//! - A noise that dies away fast, such as a closed hi-hat, has a tail that gets louder again for a moment when it is slowed
+//!   down: a piece reads a louder part of the tail a second time. In the test at half the speed that is more than 20 dB
+//!   under the stroke.
 //! - A tone below about 60 Hz has a period that is longer than the search is wide. Then the pieces do not always agree, and
 //!   the level of such a tone can move.
 //! - Where the speed changes and a loop ends, a tone above 200 Hz gets at most 1 % steeper than it is, and one of 110 Hz up
@@ -86,6 +163,11 @@ const REACH_SECONDS: f64 = 0.008;
 const ATTACK: f64 = 6.0;
 const BEFORE_SECONDS: f64 = 0.010;
 const AFTER_SECONDS: f64 = 0.002;
+/// And its 2 ms are this many times stronger than the strongest 2 ms in the 25 ms before it. A saw wave has an edge in
+/// every turn, and below 100 Hz the 10 ms before an edge hold no other: by the first rule alone each turn of a bass note
+/// is an attack. Two tones that beat rise in the same way. What comes again and again within 25 ms is the sound itself.
+const STRONGER: f64 = 3.0;
+const FAR_SECONDS: f64 = 0.025;
 /// Weaker than this a change is not looked at, as a mean square.
 const FAINT: f64 = 1e-6;
 /// Frames before and after a place that are read for one frame at another pitch: the kernel's half, twice as wide when the
@@ -243,6 +325,7 @@ fn clean(x: f32) -> f32 {
 struct Attacks {
     before: usize,
     after: usize,
+    far: usize,
     /// The strength of the changes, added up from the first one looked at. Whole numbers, so that a sum does not depend on
     /// where it was begun.
     sums: Vec<u64>,
@@ -251,15 +334,25 @@ struct Attacks {
 }
 
 impl Attacks {
+    /// How many sums a search of `count` places needs: the changes from 25 ms before the first rise to 2 ms after the
+    /// last, and nought before them.
+    fn sums_for(&self, count: usize) -> usize {
+        count + 2 * self.before + self.far + self.after + 1
+    }
+
     fn new(rate: f64, most: usize) -> Attacks {
         let before = (BEFORE_SECONDS * rate).round() as usize;
         let after = (AFTER_SECONDS * rate).round() as usize;
-        Attacks {
+        let far = ((FAR_SECONDS * rate).round() as usize).max(before);
+        let mut attacks = Attacks {
             before,
             after,
-            sums: vec![0; most + 3 * before + after + 1],
+            far,
+            sums: Vec::new(),
             rises: vec![0.0; most + 2 * before],
-        }
+        };
+        attacks.sums = vec![0; attacks.sums_for(most)];
+        attacks
     }
 
     /// Looks at the places from `from` up to, but not including, `to`, and calls `found` with each attack in turn.
@@ -270,11 +363,12 @@ impl Attacks {
         (from, to): (i64, i64),
         mut found: impl FnMut(i64),
     ) {
-        let (before, after) = (self.before, self.after);
+        let (before, after, far) = (self.before, self.after, self.far);
         let count = ((to - from).max(0) as usize).min(self.rises.len() - 2 * before);
-        let first = from - 2 * before as i64;
+        let first = from - (before + far) as i64;
         // Changes, as squares of whole numbers.
-        let sums = &mut self.sums[..=count + 3 * before + after];
+        let needed = self.sums_for(count);
+        let sums = &mut self.sums[..needed];
         let sides = [sound.channel(0), sound.channel(1).or(sound.channel(0))];
         let at = |place: i64| sides.map(|side| path.sample(side.unwrap_or_default(), place));
         let (mut last, mut sum) = (at(first - 1), 0u64);
@@ -288,18 +382,29 @@ impl Attacks {
             }
             *out = sum;
         }
-        // rises[n] belongs to the place `first + before + n`.
+        // rises[n] belongs to the place `first + far + n`.
         let faint = FAINT * 2.0 * 65_536.0 * 65_536.0;
+        let step = (after / 4).max(1);
         let rises = &mut self.rises[..count + 2 * before];
         for (n, rise) in rises.iter_mut().enumerate() {
-            let here = n + before;
+            let here = n + far;
             let mean = |from: usize, to: usize| (sums[to] - sums[from]) as f64 / (to - from) as f64;
             let (old, new) = (mean(here - before, here), mean(here, here + after));
-            *rise = if new > faint {
-                (new / (old + 0.1 * faint)) as f32
-            } else {
-                0.0
-            };
+            if new <= faint {
+                *rise = 0.0;
+                continue;
+            }
+            let mut old = old;
+            if new >= ATTACK * old {
+                // Only then is the strongest stretch before it looked for, a quarter of its length apart.
+                let (mut most, mut at) = (0, here - far);
+                while at + after <= here {
+                    most = most.max(sums[at + after] - sums[at]);
+                    at += step;
+                }
+                old = old.max(most as f64 / after as f64 * (STRONGER / ATTACK));
+            }
+            *rise = (new / (old + 0.1 * faint)) as f32;
         }
         for n in before..before + count {
             let rise = rises[n];
@@ -743,27 +848,51 @@ impl Stretch {
         // plays would come to it, and early enough to have faded in.
         let ahead = wanted + (2.0 * half as f64 * self.pace.max(1.0)) as i64 + reach;
         let (mut heard, mut now, mut next) = (None, false, None);
+        // Slowed down, a piece towards an attack begins before the place that the speed asks for, by more the further
+        // ahead the attack is. An attack that was heard may lie there, so the search for attacks reaches back as far.
+        let back = ((ahead - wanted) as f64 * (1.0 / self.pace - 1.0)).max(0.0) as i64;
         let look = (
-            (wanted - reach - 2 * settled).min(same - settled),
+            (wanted - reach - 2 * settled - back).min(same - settled),
             ahead.max(same + half),
         );
+        // Sped up, there is less room between attacks than a whole fade on each side of a cut takes: with attacks 40 ms
+        // apart the pieces fell behind their place, and the sound was slower than asked. So an attack may then lie in
+        // the first quarter of what fades out, or come in the last quarter of what fades in.
+        //
+        // Both are measured, not derived: `examples/stretch_place.rs` prints the tables they were chosen by. At the
+        // front: of 66 clicks 30 ms apart at 1.5 times the speed, 21 are more than 5 ms off with a quarter of the
+        // fade, as many with a third, 30 with a tenth of it or with none, and 12 with half of it. With half the hits
+        // were quieter when this was chosen; that has not been counted again. At the back there is no flat stretch:
+        // more than a quarter puts more attacks on their time and takes more of their level.
+        let (early, late) = match self.pace > 1.0 {
+            true => (half / 4, half - half / 4),
+            false => (0, half),
+        };
+        // The last attack that was heard lies in what fades out, and is let go by.
+        let mut eased = false;
         self.attacks.find(sound, self.path, look, |attack| {
-            if attack < same - settled {
+            if attack < same - settled + early {
                 heard = Some(attack);
+                eased = attack >= same - settled;
             } else if attack < same + half {
                 now = true;
             } else if next.is_none() && attack < ahead {
                 next = Some(attack);
             }
         });
+        // Where a piece has to begin for the next attack to fall on its exact time.
+        let mut exact = None;
         let (first, count) = if now {
             // It is in the frames that would fade out: go straight on.
             (same, 1)
         } else {
+            // Nothing that was heard as an attack comes again.
+            let least = heard.map_or(0, |attack| attack + settled).max(0);
             let (from, count) = match next {
                 Some(attack) => {
-                    let left = ((attack as f64 - place) / self.pace).max(half as f64);
+                    let left = ((attack as f64 - place) / self.pace).max(late as f64);
                     let from = attack - left.round() as i64;
+                    exact = Some(from.max(least));
                     match (from - same).abs() <= reach / 2 {
                         true => (same, 1),
                         false => (from - reach / 2, reach + 1),
@@ -771,9 +900,20 @@ impl Stretch {
                 }
                 None => (wanted - reach, 2 * reach + 1),
             };
-            // Nothing that was heard as an attack comes again.
-            let least = heard.map_or(0, |attack| attack + settled).max(0);
-            (from.max(least), count)
+            // Beginning later, the search still ends where it would have: a piece is never further ahead of its
+            // place than the search is wide. Else, slowed down, it could go straight on, and on, at the sound's own
+            // speed, while its place falls behind.
+            let first = from.max(least);
+            let count = (count - (first - from)).max(1);
+            // An attack that is let go by in what fades out leaves the next piece fewer places to begin at. With too
+            // few of them none fits a tone that sounds on, and the tone falls into a hole where the two are joined.
+            // Then the pieces go straight on instead, as they do when slowed down.
+            if eased && count <= reach / 2 {
+                exact = None;
+                (same, 1)
+            } else {
+                (first, count)
+            }
         };
         let search = &mut self.search;
         search.first = first;
@@ -796,6 +936,14 @@ impl Stretch {
         if energy(&search.wanted) < SILENCE * long as f64 {
             // After silence any place is as good as the right one.
             search.done = search.count;
+        }
+        // Towards an attack, and the piece that plays is silent for as long as the new one comes in: nothing is faded
+        // from, so the new piece begins where the attack falls on its exact time.
+        if let Some(exact) = exact
+            && energy(&search.wanted[..self.half]) < SILENCE * self.half as f64
+        {
+            search.done = search.count;
+            search.best = exact;
         }
     }
 }
