@@ -1,9 +1,5 @@
 //! A level on its way from the thread that measures to the thread that shows.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
-
 use cantrips::meter::{LevelConfig, LevelMeter, MAX_CHANNELS, level_link};
 
 /// Repeatable numbers, made without maths functions.
@@ -231,6 +227,10 @@ fn the_size_of_the_blocks_changes_nothing() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn between_two_threads_every_peak_arrives_once() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
     const SPIKES: usize = 50_000;
     const NOT_DONE: usize = usize::MAX;
     let (writer, reader) = level_link();
