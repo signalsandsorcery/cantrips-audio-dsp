@@ -11,6 +11,7 @@
 //! - [`Lfo`]: a slow wave that moves other things. It is Cantrips' own too, `cantrips::lfo::Lfo`.
 //! - [`Glide`]: a value that reaches its target in a set time.
 //! - [`hz`] and [`ratio`]: from keys and semitones to frequencies.
+//! - [`Click`]: the two sounds of a metronome, made once.
 //!
 //! The frame turns one [`Voice`], written by you, into an [`Instrument`]:
 //!
@@ -29,6 +30,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+mod click;
 mod envelope;
 mod glide;
 mod instrument;
@@ -40,6 +42,7 @@ mod pitch;
 pub use cantrips::filter::{Filter, FilterMode};
 pub use cantrips::lfo::{Lfo, LfoShape};
 pub use cantrips::sampler::NoteId;
+pub use click::Click;
 pub use envelope::Envelope;
 pub use glide::Glide;
 pub use instrument::{Instrument, InstrumentError, Mode, Playing, Voice};
