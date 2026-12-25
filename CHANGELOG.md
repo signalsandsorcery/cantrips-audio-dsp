@@ -7,9 +7,13 @@
 - `Stretch`: a drum hit that has silence before it is now heard on its exact
   frame at every speed. It was 4 ms early when the recording was slowed down
   and up to 4 ms late when it was sped up. A recording with such hits sounds
-  different by that much. Where something sounds before a hit, the samples
-  are the same as before, but for the fix below. `examples/stretch_place.rs`
-  measures where hits fall.
+  different by that much. `examples/stretch_place.rs` measures where hits
+  fall, and counts the hits that are lost, double or off their time.
+- `Stretch`: a stretched recording does not have the same samples as with
+  0.6.0. A hit after silence moves, and slowed down, sound before a hit is
+  laid differently (the fix below). Do not compare files rendered before and
+  after. At its own speed and pitch it is still the recording itself, bit
+  for bit.
 
 - `cantrips-synth`: a note of an `Instrument` lasts at least 20 ms. A tap
   whose key goes down and up on the same frame was silent with most voices:
@@ -21,8 +25,11 @@
 
 - `Stretch`: hits less than 86 ms apart were heard twice or three times when
   the recording was slowed to half its speed (less than 61 ms at 0.7 of it):
-  a piece laid towards the next hit began before the one just heard. Now
-  each is heard once.
+  a piece laid towards the next hit began before the one just heard. In a
+  roll of strokes that ring into each other a piece could also begin ahead
+  of its place and go on from there, with strokes early or double. Now each
+  is heard once: tested with clicks 40 to 100 ms apart, a snare roll with a
+  stroke every 50 ms and hi-hats every 60 ms, at 0.5 and 0.7 of the speed.
 - The module text of `cantrips::stretch` named an author of its method with
   the wrong first letter: it is W. Verhelst and M. Roelands.
 

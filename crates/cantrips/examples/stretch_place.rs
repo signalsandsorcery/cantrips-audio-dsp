@@ -11,6 +11,11 @@
 //! Four recordings: clicks with silence between them, the same clicks over a tone of 220 Hz and over one of 55 Hz, and
 //! drums whose tails ring into the next hit over the low tone. A period of 55 Hz is longer than the stretch's search is
 //! wide. A hit begins at its full level on one frame, so its first frame can be read off.
+//!
+//! A second table asks of two seconds of each of four recordings, played once: is every hit heard, heard once, and
+//! within 5 ms of its time? There the hits are counted as an ear would, by fast rises of the level, so that strokes of
+//! noise can be counted too: clicks 40 ms apart, a snare roll with a stroke every 50 ms, hi-hats every 60 ms, and the
+//! drums over the low tone.
 
 use cantrips::stretch::Stretch;
 use std::f64::consts::TAU;
@@ -59,6 +64,25 @@ fn recording(kind: Kind) -> Vec<f32> {
                 Kind::ClicksOverATone(hz) => 0.5 * click + tone(hz),
                 Kind::Drums => 0.5 * drum + tone(55.0),
             }) as f32
+        })
+        .collect()
+}
+
+/// Two seconds of clicks, `apart` frames from one to the next.
+fn clicks_every(apart: usize) -> Vec<f32> {
+    let mut noise = 1u32;
+    (0..2 * RATE as usize)
+        .map(|n| {
+            let frame = n % apart;
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hiss = f64::from(noise >> 16) / 32_768.0 - 1.0;
+            let hiss = if frame == 0 { 1.0 } else { hiss };
+            let fall = (-(frame as f64) / f64::from(RATE) * 1_500.0).exp();
+            if frame < 96 && n >= apart {
+                (0.5 * hiss * fall) as f32
+            } else {
+                0.0
+            }
         })
         .collect()
 }
@@ -131,7 +155,152 @@ fn tone_level(heard: &[f32], hits: &[usize], hz: f64, speed: f64) -> (f64, f64) 
     (least, most)
 }
 
+/// Two seconds of strokes of noise, `apart` frames apart, each dying away with `ring` frames to 1/e. Every fourth is
+/// twice as loud. `bright` strokes are the noise's changes alone, like a hi-hat; the others have a low tone under them,
+/// like a snare.
+fn strokes(apart: usize, ring: f64, bright: bool) -> Vec<f32> {
+    let frames = 2 * RATE as usize;
+    let mut sound = vec![0.0f32; frames];
+    let (mut noise, mut last) = (1u32, 0.0);
+    for (count, begin) in (apart..frames - apart).step_by(apart).enumerate() {
+        let level = if count % 4 == 0 { 0.6 } else { 0.3 };
+        for k in 0..(6.0 * ring) as usize {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hiss = f64::from(noise >> 16) / 32_768.0 - 1.0;
+            let x = if bright {
+                let change = 0.5 * (hiss - last);
+                last = hiss;
+                change
+            } else {
+                0.6 * hiss + 0.5 * (TAU * 190.0 * k as f64 / f64::from(RATE)).sin()
+            };
+            sound[begin + k] = (level * x * (-(k as f64) / ring).exp()) as f32;
+        }
+    }
+    sound
+}
+
+/// Where the level rises fast, as an ear would count beginnings: 2 ms are more than six times as strong as the 5 ms
+/// before them. It is the change from frame to frame that is measured, so that a low tone under the hits does not
+/// count. With each place the level of the loudest 2 ms of the 10 that follow, in dB.
+fn rises(sound: &[f32]) -> Vec<(usize, f64)> {
+    let changes: Vec<f64> = (0..sound.len())
+        .map(|n| f64::from(sound[n]) - f64::from(sound[n.max(1) - 1]))
+        .collect();
+    // Past the end there is silence.
+    let energy = |from: usize, to: usize| {
+        changes[from.min(changes.len())..to.min(changes.len())]
+            .iter()
+            .map(|x| x * x)
+            .sum::<f64>()
+            / (to - from) as f64
+    };
+    let mut found: Vec<(usize, f64)> = Vec::new();
+    for n in (240..sound.len().saturating_sub(96)).step_by(8) {
+        let (before, after) = (energy(n - 240, n), energy(n, n + 96));
+        let far = found.last().is_none_or(|(last, _)| n > last + 480);
+        if after > 1e-5 && after > 6.0 * before && far {
+            let loudest = (n..n + 480)
+                .step_by(48)
+                .map(|from| energy(from, from + 96))
+                .fold(0.0, f64::max);
+            found.push((n, 10.0 * loudest.log10()));
+        }
+    }
+    found
+}
+
+/// Plays the recording once at a speed and compares the hits that are heard with the recording's own, which begin on
+/// the frames `begins`. Returns how many hits were looked at, how many of them are not heard, how many are heard more
+/// than once, how many are more than 5 ms from their time, and how far the furthest is, in ms.
+///
+/// A rise belongs to the hit whose time is nearest. It counts as that hit if it is no more than 12 dB quieter than the
+/// hit is in the recording: the tail of a hit that gets a little louder again is not a second hit. The count finds a
+/// hit a little before its first frame, in the recording as in the output, and that lead is taken off.
+fn heard_once(side: &[f32], begins: &[usize], speed: f64) -> (usize, usize, usize, usize, f64) {
+    let own = rises(side);
+    let mut stretch = Stretch::new(RATE);
+    stretch.set_speed(speed);
+    let mut heard = Vec::new();
+    let (mut left, mut right) = ([0.0f32; 128], [0.0f32; 128]);
+    loop {
+        let filled = stretch.process(side, &mut [&mut left[..], &mut right[..]]);
+        heard.extend_from_slice(&left[..filled]);
+        if filled < left.len() {
+            break;
+        }
+    }
+    let found = rises(&heard);
+    // For each hit that the count finds in the recording: where it is due in the output, and its level.
+    let hits: Vec<(f64, f64)> = begins
+        .iter()
+        .filter_map(|begin| {
+            let (at, level) = own.iter().min_by_key(|(at, _)| at.abs_diff(*begin))?;
+            let lead = *at as f64 - *begin as f64;
+            (lead.abs() <= 240.0).then_some((*begin as f64 / speed + lead, *level))
+        })
+        .collect();
+    let (mut missed, mut doubled, mut off, mut furthest) = (0, 0, 0, 0.0f64);
+    for (n, (due, level)) in hits.iter().enumerate() {
+        // From half way after the hit before to half way before the next.
+        let before = hits.get(n.wrapping_sub(1)).map(|hit| due - hit.0);
+        let after = hits.get(n + 1).map(|hit| hit.0 - due);
+        let (before, after) = (
+            before.or(after).unwrap_or(0.0),
+            after.or(before).unwrap_or(0.0),
+        );
+        let near = due - before / 2.0..due + after / 2.0;
+        let mine: Vec<f64> = found
+            .iter()
+            .filter(|(at, loud)| near.contains(&(*at as f64)) && *loud >= level - 12.0)
+            .map(|(at, _)| (*at as f64 - due).abs() * 1_000.0 / f64::from(RATE))
+            .collect();
+        match mine.len() {
+            0 => missed += 1,
+            1 => {}
+            _ => doubled += 1,
+        }
+        if let Some(nearest) = mine.iter().copied().reduce(f64::min) {
+            furthest = furthest.max(nearest);
+            if nearest > 5.0 {
+                off += 1;
+            }
+        }
+    }
+    (hits.len(), missed, doubled, off, furthest)
+}
+
 fn main() {
+    println!(
+        "Is every hit heard, once, and within 5 ms of its time? Two seconds of each recording, played once."
+    );
+    println!(
+        "{:<28} {:>5} {:>5} {:>7} {:>8} {:>13} {:>12}",
+        "recording", "speed", "hits", "missed", "doubled", "off by > 5 ms", "furthest, ms"
+    );
+    let every = |apart: usize| {
+        (apart..2 * RATE as usize - apart)
+            .step_by(apart)
+            .collect::<Vec<usize>>()
+    };
+    for (name, side, apart) in [
+        ("clicks 40 ms apart", clicks_every(1_920), 1_920),
+        (
+            "snare roll, 50 ms apart",
+            strokes(2_400, 500.0, false),
+            2_400,
+        ),
+        ("hi-hats, 60 ms apart", strokes(2_880, 250.0, true), 2_880),
+        ("drums over 55 Hz, 125 ms", recording(Kind::Drums), HIT),
+    ] {
+        for speed in [0.5, 0.7, 1.5] {
+            let (hits, missed, doubled, off, furthest) = heard_once(&side, &every(apart), speed);
+            println!(
+                "{name:<28} {speed:>5.2} {hits:>5} {missed:>7} {doubled:>8} {off:>13} {furthest:>12.1}"
+            );
+        }
+    }
+    println!();
     println!(
         "ms from its time; late is more than nought. {} hits at each speed.",
         ROUNDS * HITS - 1

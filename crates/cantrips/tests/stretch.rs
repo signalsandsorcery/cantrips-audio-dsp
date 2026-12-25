@@ -464,6 +464,101 @@ fn hits_close_together_are_each_heard_once_when_slowed_down() {
     }
 }
 
+/// Two seconds of strokes of noise, `apart` frames apart, each dying away with `ring` frames to 1/e. Every fourth is
+/// twice as loud. `bright` strokes are the noise's changes alone, like a hi-hat; the others have a low tone under them,
+/// like a snare. Returns the sound and how many strokes it has.
+fn strokes(apart: usize, ring: f64, bright: bool) -> (Vec<f32>, usize) {
+    let frames = 2 * RATE as usize;
+    let mut sound = vec![0.0f32; frames];
+    let (mut noise, mut last, mut count) = (1u32, 0.0, 0);
+    for begin in (apart..frames - apart).step_by(apart) {
+        let level = if count % 4 == 0 { 0.6 } else { 0.3 };
+        count += 1;
+        for k in 0..(6.0 * ring) as usize {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hiss = f64::from(noise >> 16) / 32_768.0 - 1.0;
+            let x = if bright {
+                let change = 0.5 * (hiss - last);
+                last = hiss;
+                change
+            } else {
+                0.6 * hiss + 0.5 * (TAU * 190.0 * k as f64 / f64::from(RATE)).sin()
+            };
+            sound[begin + k] = (level * x * (-(k as f64) / ring).exp()) as f32;
+        }
+    }
+    (sound, count)
+}
+
+/// Where the level rises fast, as an ear would count beginnings: 2 ms are more than six times as strong as the 5 ms
+/// before them. With each place the level there in dB.
+fn rises(sound: &[f32]) -> Vec<(usize, f64)> {
+    let energy = |from: usize, to: usize| {
+        let sum: f64 = sound[from..to].iter().map(|x| f64::from(*x).powi(2)).sum();
+        sum / (to - from) as f64
+    };
+    let mut found: Vec<(usize, f64)> = Vec::new();
+    for n in (480..sound.len() - 96).step_by(8) {
+        let (before, after) = (energy(n - 240, n), energy(n, n + 96));
+        let far = found.last().is_none_or(|(last, _)| n > last + 480);
+        if after > 1e-4 && after > 6.0 * before && far {
+            found.push((n, 10.0 * after.log10()));
+        }
+    }
+    found
+}
+
+#[test]
+fn strokes_that_ring_are_each_heard_once_when_slowed_down() {
+    // A snare roll with a stroke every 50 ms, and hi-hats every 60 ms.
+    for (apart, ring, bright) in [(2_400, 500.0, false), (2_880, 250.0, true)] {
+        let (sound, count) = strokes(apart, ring, bright);
+        assert_eq!(
+            rises(&sound).len(),
+            count,
+            "the recording itself, strokes {apart} apart"
+        );
+        for speed in [0.5, 0.7] {
+            let heard = all(&sound, speed);
+            // For each stroke its level, once it was heard.
+            let mut begun = vec![None; count + 2];
+            for (n, level) in rises(&heard) {
+                let place = (n as f64 * speed) as usize;
+                let stroke = (place + apart / 2) / apart;
+                let off = place as i64 - (stroke * apart) as i64;
+                let what = format!(
+                    "strokes {apart} apart at speed {speed}: stroke {stroke}, {off} frames from it"
+                );
+                if off.abs() <= 240 {
+                    assert_eq!(begun[stroke], None, "heard twice. {what}");
+                    // The loudest 2 ms of its first 10.
+                    let energy = |from: usize| {
+                        heard[from..from + 96]
+                            .iter()
+                            .map(|x| f64::from(*x).powi(2))
+                            .sum::<f64>()
+                    };
+                    let loudest = (n..n + 480).step_by(48).map(energy).fold(0.0, f64::max);
+                    begun[stroke] = Some(10.0 * (loudest / 96.0).log10());
+                } else {
+                    // Not a stroke: the tail of one, which rises where a piece reads a louder part of it again. Measured:
+                    // 25 dB under the stroke at least.
+                    let own = begun[stroke].unwrap_or(f64::MIN);
+                    assert!(
+                        level < own - 20.0,
+                        "a rise as loud as a stroke ({level:.0} dB, the stroke {own:.0}). {what}"
+                    );
+                }
+            }
+            let all_heard = (1..=count).all(|stroke| begun[stroke].is_some());
+            assert!(
+                all_heard,
+                "strokes {apart} apart at speed {speed}: not every stroke is heard"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_tone_before_a_hit_keeps_its_level() {
     // The same clicks over a tone of 220 Hz. Here a piece is laid where it agrees with the tone, not on the exact

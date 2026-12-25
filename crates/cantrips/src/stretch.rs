@@ -56,7 +56,13 @@
 //! - An attack with sound before it is up to 4 ms from its time, and more often near 4 than near nought: what sounds
 //!   agrees best with going straight on. `examples/stretch_place.rs` measures it. An attack after silence is on its frame.
 //! - An attack that is less than about 8 dB stronger than what sounds before it is not looked for, and can sound twice when
-//!   it is slowed down. So can one of several attacks within a few hundredths of a second.
+//!   it is slowed down.
+//! - Attacks 40 ms apart and more are each heard once when they are slowed down; closer ones were not tried. Sped up, attacks
+//!   that close are too many for the pieces: at 1.5 times the speed a quarter of the clicks 40 ms apart are lost, and of the
+//!   strokes of a roll 50 ms apart a quarter are 5 to 12 ms from their time. `examples/stretch_place.rs` counts them.
+//! - A noise that dies away fast, such as a closed hi-hat, has a tail that gets louder again for a moment when it is slowed
+//!   down: a piece reads a louder part of the tail a second time. In the test at half the speed that is more than 20 dB
+//!   under the stroke.
 //! - A tone below about 60 Hz has a period that is longer than the search is wide. Then the pieces do not always agree, and
 //!   the level of such a tone can move.
 //! - Where the speed changes and a loop ends, a tone above 200 Hz gets at most 1 % steeper than it is, and one of 110 Hz up
@@ -782,7 +788,11 @@ impl Stretch {
                 }
                 None => (wanted - reach, 2 * reach + 1),
             };
-            (from.max(least), count)
+            // Beginning later, the search still ends where it would have: a piece is never further ahead of its
+            // place than the search is wide. Else, slowed down, it could go straight on, and on, at the sound's own
+            // speed, while its place falls behind.
+            let first = from.max(least);
+            (first, (count - (first - from)).max(1))
         };
         let search = &mut self.search;
         search.first = first;
