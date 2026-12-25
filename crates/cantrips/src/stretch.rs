@@ -36,6 +36,11 @@
 //! and no later piece goes back before it. Sped up, there is less room: an attack may then lie in the first quarter of
 //! what fades out, or come in the last quarter of what fades in.
 //!
+//! **That needs room between the attacks.** A roll with hits closer than about 35 ms, or a saw or pad bass note as low
+//! as C1 under the drums, is not slowed down evenly: the sound runs ahead, up to a third of a second at half speed,
+//! and then stays ahead. No hit is missing. Sped up to twice the speed, a roll with a hit every 30 ms loses hits. The
+//! limits below have the figures.
+//!
 //! An attack is a place where the sound's change from frame to frame gets six times stronger, from the 10 ms before it
 //! to the 2 ms after it, and three times stronger than the strongest 2 ms in the 25 ms before it. The second part is
 //! for waves with an edge in every turn, such as a saw bass, and for tones that beat: what comes again within 25 ms is
@@ -64,22 +69,35 @@
 //!   agrees best with going straight on. `examples/stretch_place.rs` measures it. An attack after silence is on its frame.
 //! - An attack that is less than about 8 dB stronger than what sounds before it is not looked for, and can sound twice when
 //!   it is slowed down.
-//! - Attacks 40 ms apart and more, with silence or noise between them, are each heard once and within 5 ms of their time
-//!   from half the speed to 1.5 times the speed. In a roll with a stroke every 40 ms one stroke in ten is up to 7 ms off at
-//!   1.5 times the speed. Closer than the pieces are long it fails: of clicks 30 ms apart most are heard twice at half the
-//!   speed, and at 1.5 times the speed almost a third are 5 to 8 ms off. `examples/stretch_place.rs` counts all of this,
-//!   and what follows, in five recordings of each kind.
-//! - Sped up, an attack may lie where a fade begins or ends, and is then quieter in its first frames: by up to 2 dB in the
-//!   rolls that were measured, and by up to 5 dB for a click over a tone, 40 ms after the click before, at 1.5 times the
-//!   speed.
-//! - At twice the speed attacks less than about 60 ms apart are too many for pieces of 35 ms: of 240 clicks 40 ms apart 5
-//!   are lost and 70 are 5 to 8 ms from their time.
-//! - Under E1 (41 Hz) a saw bass can still move hits by some milliseconds. Its edges are more than 25 ms apart, and so
-//!   each is taken for an attack: a saw, or two saws through a low-pass. Over a saw at C1, 33 Hz, 13 of 28 kicks are more
-//!   than 5 ms from their time at half the speed, and one is lost. Looking back further would mend it and break a roll
-//!   with a stroke every 30 to 40 ms, which is the same thing to the search: a pulse 33 times a second. A square wave
-//!   has two edges in a turn and is safe an octave lower. From E1 up, clicks, drums and kicks over a saw, a square and
-//!   two saws through a low-pass keep their time, and so do clicks over a chord of plain tones.
+//! - Attacks 40 ms apart and more, with silence or noise between them, are each played once and within 5 ms of their
+//!   time from half the speed to 1.5 times the speed. One exception was counted: in a roll with a stroke every 40 ms
+//!   one stroke in eleven is up to 7 ms off at 1.5 times the speed. `examples/stretch_place.rs` counts all of this, and
+//!   what follows, in five recordings of each kind.
+//! - Hits closer than a piece is long are not slowed down evenly. With an attack in every piece, the pieces go straight
+//!   on, one after another, so that no attack is played twice: the sound then plays at nearly its own speed and runs
+//!   ahead of its time, and it stays ahead, since going back would play attacks again. Of 325 clicks 30 ms apart none
+//!   is missing and none is played a second time at half the speed, but every one is early, the furthest by 324 ms, and
+//!   by 264 ms at 0.7 of the speed: the first clicks come every 35 ms where 60 were asked, until the sound is some 150
+//!   ms of the recording ahead. Sped up, 30 ms is too close in another way: at 1.2 times the speed all are within 5 ms,
+//!   at 1.5 times almost a third are 5 to 10 ms off, and at twice the speed 45 are missing and others are up to 153 ms
+//!   from their time.
+//! - Sped up, an attack may lie where a fade begins or ends, and is then quieter in its first frames: by up to 2 dB in
+//!   the rolls that were measured at 1.2 and 1.5 times the speed and 3.3 dB at twice the speed, and for a click over a
+//!   tone, 40 ms after the click before, by up to 4.5 dB at 1.5 times the speed and 5 dB at twice.
+//! - At twice the speed attacks less than about 60 ms apart are too many for pieces of 35 ms: of 240 clicks 40 ms apart
+//!   none is missing, and 75 are 5 to 11 ms from their time. In a roll with a stroke every 40 ms a quarter are up to 13
+//!   ms off.
+//! - Under E1 (41 Hz) a saw bass still takes hits from their time. Its edges are more than 25 ms apart, and so each is
+//!   taken for an attack: a saw, or two saws through a low-pass. To the search that is a roll, and slowed down the
+//!   sound runs ahead in the same way. Over a saw at C1, 33 Hz, 14 of 28 kicks are more than 5 ms from their time at
+//!   half the speed, the furthest 329 ms early. None is missing, and of 58 clicks 3 are played a second time. Sped up,
+//!   a tenth to a third of the hits are up to 17 ms off. Looking back further would mend it and break a roll with a
+//!   stroke every 30 to 40 ms, which is the same thing to the search: a pulse 33 times a second. A square wave has two
+//!   edges in a turn and is safe an octave lower. From E1 up, clicks, drums and kicks over a saw, a square and two saws
+//!   through a low-pass are each played once and within 5 ms of their time from half the speed to 1.5 times the speed,
+//!   and so are clicks over a chord of plain tones from 0.7 of the speed. Two of some 2,700 were not: one kick over a
+//!   square was 5.2 ms off, and one click over two saws a fifth apart, C2 and G2, through a low-pass was 108 ms from
+//!   its time at half the speed.
 //! - A low note that sounds on does not keep its level. One turn of the low E of a bass, 41 Hz, is 24 ms long, and a
 //!   piece's place is looked for within 16 ms: often no place there agrees, two pieces meet out of step, and for a
 //!   moment the note is quieter. A saw at E1 dips by 1.2 to 3.6 dB, 7 to 50 times a second, from half the speed to
@@ -95,13 +113,18 @@
 //!   `examples/stretch_run_up.rs` and `examples/stretch_bass.rs` measure it.
 //! - A flam keeps its own gap. Two strokes 15 or 25 ms apart are closer than a piece is long: slowed down, they stay as
 //!   far apart as they are in the recording, and the pair as a whole is at its time. Many will want exactly that; who
-//!   wants the gap stretched too does not get it: at half the speed the second stroke comes 11 to 21 ms early. None
-//!   is lost and none is heard twice: that was worked out from the places of the pieces, for flams over a saw at E1
-//!   and at C2 and over nothing.
-//! - The counts of lost and double hits in `examples/stretch_place.rs` and in the figures above give each hit the time
-//!   from half way after its neighbour to half way before the next. A hit that is further off than that is counted as
-//!   lost, and where hits are alike also as a second one of its neighbour. So those counts hold hits that are only
-//!   far from their time. For flams they said a third to a half lost or double, where none is.
+//!   wants the gap stretched too does not get it: at half the speed the second stroke comes early by the gap, and by up
+//!   to 4 ms more. None is missing and none is played a second time, over a saw, over a square and over nothing.
+//! - How the hits above are counted: `tests/stretch_hits` reads where the samples of each hit went, for the tests and
+//!   for `examples/stretch_place.rs`. A hit is its first 5 ms. It is missing if no place of the output has a quarter of
+//!   it, played a second time if two places 2 ms and more apart have half of it each, and early or late by where the
+//!   most of it is. That says where the samples went, not what an ear makes of them. Every count of hits here is
+//!   of a recording on one side.
+//! - The stretch is not indifferent to level. It has two fixed levels: under one a piece is silent, and under the
+//!   other, about -60 dB, a change is too faint to be an attack. A recording with changes near the second one, the tail
+//!   of a drum or a tone of 55 Hz, can be laid differently when it is 6 dB louder, as it is to the stretch when it is
+//!   on both sides and not on one. In the tables of `examples/stretch_place.rs` that happens in about one run in
+//!   twenty, and those runs are marked there.
 //! - A hit less than 25 ms after another one is an attack only if it is three times as strong, about 5 dB.
 //! - A chord under hits is laid by likeness alone, and no place fits three tones at once: for a moment the chord of
 //!   plain tones at 220, 277 and 330 Hz is up to 5 dB quieter, sped up.
@@ -837,10 +860,10 @@ impl Stretch {
         // the first quarter of what fades out, or come in the last quarter of what fades in.
         //
         // Both are measured, not derived: `examples/stretch_place.rs` prints the tables they were chosen by. At the
-        // front, 2 ms is an edge: with less, ten times as many clicks 30 ms apart are lost at 1.5 times the speed. From
-        // there to a third of the fade each step puts a few more attacks on their time, and with half of it they get
-        // quieter. At the back there is no flat stretch: more than a quarter puts more attacks on their time and takes
-        // more of their level.
+        // front: of 66 clicks 30 ms apart at 1.5 times the speed, 21 are more than 5 ms off with a quarter of the
+        // fade, as many with a third, 30 with a tenth of it or with none, and 12 with half of it. With half the hits
+        // were quieter when this was chosen; that has not been counted again. At the back there is no flat stretch:
+        // more than a quarter puts more attacks on their time and takes more of their level.
         let (early, late) = match self.pace > 1.0 {
             true => (half / 4, half - half / 4),
             false => (0, half),

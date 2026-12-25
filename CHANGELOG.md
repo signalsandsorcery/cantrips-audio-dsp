@@ -40,8 +40,9 @@
 - `Stretch`: a drum hit that has silence before it is now heard on its exact
   frame at every speed. It was 4 ms early when the recording was slowed down
   and up to 4 ms late when it was sped up. A recording with such hits sounds
-  different by that much. `examples/stretch_place.rs` measures where hits
-  fall, and counts the hits that are lost, double or off their time.
+  different by that much. `examples/stretch_place.rs` counts for each hit
+  whether it is missing, played a second time, or more than 5 ms early or
+  late.
 - `Stretch`: a stretched recording does not have the same samples as with
   0.6.0. A hit after silence moves, and the three fixes below each lay the
   sound around hits differently. Do not compare files rendered before and
@@ -57,55 +58,84 @@
 
 - `Stretch`: drum hits over a synth bass lost their place at every speed,
   slowed down and sped up. A saw wave has an edge in every turn, and below
-  100 Hz each edge was taken for a hit: of 116 clicks 60 ms apart over saws
-  at four low notes, 18 were lost at half the speed and 92 were more than
-  5 ms from their time. Tones that beat did the same: three plain tones at
-  220, 277 and 330 Hz. Now a hit must also be three times as strong as the
-  strongest 2 ms in the 25 ms before it, and what comes again within 25 ms
-  is the sound itself. Clicks, drums and kicks over a saw, a square and two
-  saws through a low-pass at 41, 65 and 98 Hz keep their time from half
-  the speed to 1.5 times the speed. Still wrong: a saw below 41 Hz, whose
-  edges are more than 25 ms apart. 0.6.0 has the fault too. A recording
-  with a low bass or a chord in it sounds different by this.
-- `Stretch`: hits less than 86 ms apart were heard twice or three times when
-  the recording was slowed to half its speed (less than 61 ms at 0.7 of it).
-  The stretch plays short pieces of the recording that overlap, and a piece
-  laid towards the next hit began before the one just heard. In a
-  roll of strokes that ring into each other a piece could also begin ahead
-  of its place and go on from there, with strokes early or double. Now each
-  is heard once: tested with clicks 40 to 100 ms apart, a snare roll with a
-  stroke every 50 ms and hi-hats every 60 ms, at 0.5 and 0.7 of the speed.
-- `Stretch`: sped up, hits less than about 45 ms apart came more slowly
-  than asked: the pieces fell behind their place, and at 1.5 times the
-  speed a quarter of the clicks 40 ms apart were heard a whole click late.
-  A cut needed a whole fade clear of hits on each side, and there was not
-  that much room. Now, at speeds over 1, a hit may lie in the first quarter
-  of what fades out or come in the last quarter of what fades in. Such a
-  hit is quieter in its first frames: by up to 2 dB in the rolls that were
-  measured, and by up to 5 dB for a click over a tone. Clicks 40 ms apart
-  and a roll with a stroke every 50 ms are each heard once and within 5 ms
-  at 1.2 and 1.5 times the speed. At twice the speed such hits are still
-  not all kept. A recording that is sped up does not have the same samples
-  as before.
+  100 Hz each edge was taken for a hit. With the two fixes below alone, of
+  116 clicks 60 ms apart over a saw bass at E1, C2, G2 and the two together,
+  62 were still played a second time at half the speed and all were far from
+  their time, up to 360 ms; at 1.5 times the speed 23 were missing. Tones
+  that beat did the same: three plain tones at 220, 277 and 330 Hz. Now a
+  hit must also be three times as strong as the strongest 2 ms in the 25 ms
+  before it, and what comes again within 25 ms is the sound itself. Clicks,
+  drums and kicks over a saw and a square at E1, C2 and G2 (41, 65 and 98
+  Hz) are each played once from half the speed to 1.5 times the speed, and
+  within 5 ms of their time but for one kick of 56, which is 5.2 ms off.
+  Over two saws through a low-pass at each of those notes they are too; over
+  the fifth C2 with G2 one click of 29 was 108 ms from its time at half the
+  speed. Still wrong: a saw below 41 Hz, whose edges are more than 25 ms
+  apart. The known limits say what happens there. 0.6.0 has the fault too. A
+  recording with a low bass or a chord in it sounds different by this. All
+  hits in these entries are counted with the recording on one side: the
+  known limits say how, and what that leaves open.
+- `Stretch`: hits close together were played two or three times when the
+  recording was slowed down, and the sound ran ahead of its time. At half
+  the speed 187 of 240 clicks 40 ms apart were played a second time, 184 of
+  190 strokes of a snare roll with a stroke every 50 ms, and 155 of 160
+  hi-hats 60 ms apart. The clicks came up to 402 ms early. The stretch plays
+  short pieces of the recording that overlap, and a piece laid towards the
+  next hit began before the one just heard. In a roll of strokes that ring
+  into each other a piece could also begin ahead of its place and go on from
+  there. Now each of them is played once and within 5 ms of its time at 0.5
+  and 0.7 of the speed, and so are the strokes of a roll with a stroke every
+  40 ms. Clicks 50 to 100 ms apart are each played once as well. Hits closer
+  than about 35 ms still run ahead: see the known limits.
+- `Stretch`: sped up, hits less than about 45 ms apart came more slowly than
+  asked: the pieces fell behind their place. At 1.5 times the speed 55 of
+  240 clicks 40 ms apart were missing, and the others were up to 312 ms from
+  their time. A cut needed a whole fade clear of hits on each side, and
+  there was not that much room. Now, at speeds over 1, a hit may lie in the
+  first quarter of what fades out or come in the last quarter of what fades
+  in. Such a hit is quieter in its first frames: by up to 2 dB in the rolls
+  that were measured at 1.2 and 1.5 times the speed, and by up to 4.5 dB for
+  a click over a tone. Clicks 40 ms apart and a roll with a stroke every 50
+  ms are each played once and within 5 ms at 1.2 and 1.5 times the speed. At
+  twice the speed none of them is missing, and 75 of 240 clicks are 5 to 11
+  ms from their time. A recording that is sped up does not have the same
+  samples as before.
 - The module text of `cantrips::stretch` named an author of its method with
   the wrong first letter: it is W. Verhelst and M. Roelands.
 
 ### Known limits
 
-- `Stretch`: under E1 (41 Hz) a saw bass can still move hits by some
-  milliseconds: over a saw at C1, 13 of 28 kicks are more than 5 ms from
-  their time at half the speed, and one is lost. From E1 up they keep their
+- `Stretch`: a fast roll and a very low bass are not slowed down evenly. A
+  roll with hits closer than about 35 ms, or a saw or pad bass note as low
+  as C1 (33 Hz) under the drums, runs ahead of its time when it is slowed
+  down: up to a third of a second at half the speed, and then it stays
+  ahead. No hit is missing. Counted: of 325 clicks 30 ms apart none is
+  missing and none is played a second time at half the speed, and all are
+  early, the furthest by 324 ms. Over a saw at C1, 14 of 28 kicks are more
+  than 5 ms from their time at half the speed, the furthest 329 ms early,
+  and 3 of 58 clicks are played a second time. The cause: a piece goes
+  straight on where a hit lies in what fades out, so that no hit is played
+  twice, and with a hit in every piece the sound plays at its own speed.
+  0.6.0 ran ahead further and played half or more of such hits twice. With
+  hits 40 ms apart, and over a bass from E1 (41 Hz) up, hits keep their
   time.
-- `Stretch`: a flam keeps its own gap. Two strokes 15 or 25 ms apart stay
-  as far apart as they are in the recording when it is slowed down: at half
-  the speed the second stroke comes 11 to 21 ms early. None is lost and
-  none is heard twice.
-- `Stretch`: the counts of lost and double hits in this file and in
-  `examples/stretch_place.rs` also hold hits that are only far from their
-  time: a hit more than half way to its neighbour counts as lost, and
-  where hits are alike also as a second one of the neighbour. For flams
-  over a bass the count said a third to a half lost or double, where none
-  is. The other figures are not yet counted again.
+- `Stretch`: at twice the speed a roll with a hit every 30 ms loses hits: 45
+  of 325 clicks are missing, and others are up to 153 ms from their time. At
+  1.5 times the speed none is missing and almost a third are 5 to 10 ms off.
+- `Stretch`: a flam keeps its own gap. Two strokes 15 or 25 ms apart stay as
+  far apart as they are in the recording when it is slowed down: at half the
+  speed the second stroke comes early by about the gap, to within 4 ms. None
+  is missing and none is played a second time.
+- `Stretch`: how the hits in this file are counted.
+  `examples/stretch_place.rs` reads where the samples of each hit went. A
+  hit is missing if no place of the output has a quarter of it, played a
+  second time if two places 2 ms apart have half of it each, and early or
+  late by where the most of it is. That says where the samples went, not
+  what an ear makes of them. It is counted with the recording on one side.
+  On both sides a recording is twice as loud to the stretch, and where it
+  has changes near -60 dB, the tail of a drum or a low tone, some pieces are
+  then laid elsewhere: in about one run in twenty of the example's tables,
+  which mark those runs.
 - `Stretch`: a hit less than 25 ms after another one is an attack only if
   it is three times as strong, about 5 dB.
 - `Stretch`: a low note that sounds on does not keep its level. A saw at

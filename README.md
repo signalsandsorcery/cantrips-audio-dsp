@@ -349,12 +349,18 @@ stretch.process(&sound[..], &mut [&mut left, &mut right]);
 
 - **While it plays** the speed and the pitch can change, a passage can repeat, and it can jump with no click.
 - **A passage may be cut anywhere:** its end is joined to its beginning, and the rounds never drift.
-- **An attack is heard once and at its time.** In a drum loop made for the test, with a bass under it, each of 64 hits is
-  there once at every speed that was tried from 50 to 200 %, within 5 ms of its place. Where a hit takes 8 ms to get loud, at
-  most one in 64 is heard twice. A hit that has silence before it is on its exact frame (from 0.7.0). With sound before
-  it, it is up to 4 ms early or late: `cargo run --release -p cantrips --example stretch_place` measures where hits fall.
-  The bass in that loop is a plain tone. Over a saw, a square or a pad from 41 Hz up, hits keep their time too (from
-  0.7.0); over a saw below 41 Hz they do not.
+- **An attack is heard once and at its time.** In a drum loop made for the test, with a bass under it, each of 32 hits is
+  there once at the speeds that were tried from 50 to 150 %, within 6 ms of its place. A hit that has silence before it is
+  on its exact frame (from 0.7.0). With sound before it, it is up to 4 ms early or late. The bass in that loop is a plain
+  tone. Over a saw or a square from 41 Hz up, hits keep their time too (from 0.7.0), and over a pad nearly always: of 116
+  clicks one was 108 ms from its time at half the speed, over a pad that held two notes.
+- **A fast roll and a very low bass are the exceptions.** A roll with hits closer than about 35 ms, or a saw or pad bass
+  note as low as C1 (33 Hz) under the drums, is not slowed down evenly: the sound runs ahead, up to a third of a second at
+  half speed, and then stays ahead. No hit is missing. Over such a bass a few are played a second time, at most 3 of 58.
+  Sped up to twice the speed, a roll with a hit every 30 ms loses hits: 45 of 325 were missing, and others were up to
+  153 ms from their time. With hits 40 ms apart none is missing at any speed from half to twice.
+  `cargo run --release -p cantrips --example stretch_place` counts all of this: for each hit, whether it is missing, played
+  a second time, or more than 5 ms early or late. It counts with the recording on one side.
 - **At its own speed and pitch** it gives the recording's own samples, bit for bit.
 - **Fixed memory,** whatever the length of the recording.
 
