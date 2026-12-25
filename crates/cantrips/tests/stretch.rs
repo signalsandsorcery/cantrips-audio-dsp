@@ -598,6 +598,66 @@ fn sped_up_hits_40_ms_apart_are_each_heard_once_and_on_time() {
 }
 
 #[test]
+fn sped_up_hits_30_ms_apart_are_nearly_all_heard_in_their_turn() {
+    // Closer than the pieces are long. At 1.5 times the speed one click of 66 is not heard in its turn. With less
+    // than 2 ms allowed at the front of what fades out it was every sixth.
+    let (apart, speed) = (1_440, 1.5);
+    let sound = clicks_every(apart);
+    let heard = all(&sound, speed);
+    let begins: Vec<usize> = (240..heard.len())
+        .filter(|n| heard[*n] != 0.0 && heard[n - 240..*n].iter().all(|x| *x == 0.0))
+        .collect();
+    // A click's turn: nearer to its time than to a neighbour's.
+    let gap = apart as f64 / speed;
+    let clicks = (HITS * HIT - 1) / apart;
+    let missed = (1..=clicks)
+        .filter(|click| {
+            let due = (click * apart) as f64 / speed;
+            !begins.iter().any(|at| (*at as f64 - due).abs() < gap / 2.0)
+        })
+        .count();
+    println!("{missed} of {clicks} clicks are not heard in their turn");
+    assert!(missed <= 2, "{missed} of {clicks} clicks are not heard");
+}
+
+#[test]
+fn sped_up_a_tone_under_hits_close_together_falls_into_no_hole() {
+    // A tone of 880 Hz under clicks 40 ms apart. An attack that is let go by in what fades out leaves the next piece
+    // few places to begin at. With one place left, the piece did not agree with the tone, and for 2 ms where the two
+    // were joined the tone was 20 dB down, at 1.2 times the speed.
+    let tone = |n: usize| (0.2 * (TAU * 880.0 * n as f64 / f64::from(RATE)).sin()) as f32;
+    let side: Vec<f32> = clicks_every(1_920)
+        .iter()
+        .enumerate()
+        .map(|(n, x)| x + tone(n))
+        .collect();
+    for speed in [1.2, 1.5] {
+        let heard = all(&side, speed);
+        // A click begins with a jump that the tone never makes. Not within 3 ms of one, and not in the sound's own
+        // fades at its ends: 2 ms at a time.
+        let jumps: Vec<usize> = (1..heard.len())
+            .filter(|n| (heard[*n] - heard[n - 1]).abs() > 0.08)
+            .collect();
+        let mut least = f64::INFINITY;
+        for from in (4_800..heard.len() - 4_800).step_by(24) {
+            if jumps
+                .iter()
+                .any(|jump| from < jump + 144 && *jump < from + 96 + 144)
+            {
+                continue;
+            }
+            let square: f64 = heard[from..from + 96]
+                .iter()
+                .map(|x| f64::from(*x).powi(2))
+                .sum();
+            least = least.min(10.0 * (square / 96.0 / 0.02).log10());
+        }
+        println!("speed {speed}: the tone is at least {least:.2} dB of what it was");
+        assert!(least > -1.0, "speed {speed}: the tone drops by {least} dB");
+    }
+}
+
+#[test]
 fn sped_up_a_roll_keeps_every_stroke_near_its_time() {
     // Strokes 50 ms apart at 1.5 times the speed. Which strokes went wrong depended on where the pieces happened to
     // fall (4 to 13 of 38 more than 5 ms off, the furthest 8 to 17 ms), so five rolls are played that differ in their
@@ -628,8 +688,8 @@ fn sped_up_a_roll_keeps_every_stroke_near_its_time() {
 #[test]
 fn slowed_down_an_attack_is_the_recording_itself_while_it_is_heard() {
     // Clicks over a tone, so that every sample tells where it is from. For the 2 ms of each click nothing is faded:
-    // the samples are the recording's own. Sped up there is not always room for that, and a fade may take up to
-    // 1.5 dB of a hit.
+    // the samples are the recording's own. Sped up there is not always room for that, and a fade may take some of
+    // a hit's first frames.
     let tone = |n: usize| (0.2 * (TAU * 220.0 * n as f64 / f64::from(RATE)).sin()) as f32;
     let side: Vec<f32> = clicks()
         .iter()
