@@ -95,8 +95,13 @@
 //!   `examples/stretch_run_up.rs` and `examples/stretch_bass.rs` measure it.
 //! - A flam keeps its own gap. Two strokes 15 or 25 ms apart are closer than a piece is long: slowed down, they stay as
 //!   far apart as they are in the recording, and the pair as a whole is at its time. Many will want exactly that; who
-//!   wants the gap stretched too does not get it. Over a bass, at half the speed, a third to more than half of such
-//!   strokes are lost or heard twice.
+//!   wants the gap stretched too does not get it: at half the speed the second stroke comes 11 to 21 ms early. None
+//!   is lost and none is heard twice: that was worked out from the places of the pieces, for flams over a saw at E1
+//!   and at C2 and over nothing.
+//! - The counts of lost and double hits in `examples/stretch_place.rs` and in the figures above give each hit the time
+//!   from half way after its neighbour to half way before the next. A hit that is further off than that is counted as
+//!   lost, and where hits are alike also as a second one of its neighbour. So those counts hold hits that are only
+//!   far from their time. For flams they said a third to a half lost or double, where none is.
 //! - A hit less than 25 ms after another one is an attack only if it is three times as strong, about 5 dB.
 //! - A chord under hits is laid by likeness alone, and no place fits three tones at once: for a moment the chord of
 //!   plain tones at 220, 277 and 330 Hz is up to 5 dB quieter, sped up.

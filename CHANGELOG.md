@@ -97,9 +97,15 @@
   their time at half the speed, and one is lost. From E1 up they keep their
   time.
 - `Stretch`: a flam keeps its own gap. Two strokes 15 or 25 ms apart stay
-  as far apart as they are in the recording when it is slowed down. Over a
-  bass, at half the speed, a third to more than half of such strokes are
-  lost or heard twice.
+  as far apart as they are in the recording when it is slowed down: at half
+  the speed the second stroke comes 11 to 21 ms early. None is lost and
+  none is heard twice.
+- `Stretch`: the counts of lost and double hits in this file and in
+  `examples/stretch_place.rs` also hold hits that are only far from their
+  time: a hit more than half way to its neighbour counts as lost, and
+  where hits are alike also as a second one of the neighbour. For flams
+  over a bass the count said a third to a half lost or double, where none
+  is. The other figures are not yet counted again.
 - `Stretch`: a hit less than 25 ms after another one is an attack only if
   it is three times as strong, about 5 dB.
 - `Stretch`: a low note that sounds on does not keep its level. A saw at
