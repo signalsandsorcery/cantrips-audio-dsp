@@ -142,7 +142,8 @@ fn the_knobs_are_these() {
             "Equalizer",
             "Compressor",
             "Limiter",
-            "Reverb"
+            "Reverb",
+            "Duck"
         ]
     );
 }

@@ -179,12 +179,7 @@ fn tremolo(rate: u32) -> u64 {
     })
 }
 
-<<<<<<< HEAD
 /// The first five ready effects in a rack, with knobs turned, one switched off and on, one moved and one taken out.
-=======
-/// The ready effects in a rack, with knobs turned, one switched off and on, one moved and one taken out. The duck
-/// is the last of them. No key is given here, so it changes no bit, and the hash is the one of the five before it.
->>>>>>> 3245e4b (Rack: a second input, and a duck that listens to it)
 fn rack(rate: u32) -> u64 {
     let mut rack = Rack::new(rate).unwrap();
     for &kind in &Kind::ALL[..5] {
@@ -302,7 +297,7 @@ type Effect = fn(u32) -> u64;
 #[test]
 fn every_effect_gives_the_recorded_bits() {
     let mut found = vec![("clip", 0, clip())];
-    let effects: [(&str, Effect); 10] = [
+    let effects: [(&str, Effect); 11] = [
         ("drive", drive),
         ("reverb", reverb),
         ("equalizer", equalizer),

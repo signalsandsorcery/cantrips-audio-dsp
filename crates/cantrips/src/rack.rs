@@ -69,20 +69,18 @@
 //!
 //! # How late the sound is
 //!
-//! [`Rack::latency`] says by how many frames the rack delays the sound: the sum over its effects. Of the nine only the
+//! [`Rack::latency`] says by how many frames the rack delays the sound: the sum over its effects. Of the ten only the
 //! limiter delays, by the 5 ms it looks ahead (the drive is half a sample late and says 0). The figure changes only
 //! when an effect that delays is put in or taken out. **Bypass keeps the time:** an effect that delays lets the sound
 //! through as late while it is switched off, and while it fades the sound before it is made as late as its own, so the
 //! two are mixed in step. When it is switched on again it first runs unheard for as long as it delays, and then fades
-//! in. An effect of your own that delays has to implement [`Effect::delay`] for this.
+//! in. **Putting in, moving or taking out** such an effect while the rack plays also fades over 10 ms between the
+//! undelayed sound and the delayed sound, with no silence gap and no jump: when it comes in (or arrives at a new
+//! place) it first runs unheard for as long as it delays so its buffers hold the sound of now, and then fades in. An
+//! effect of your own that delays has to implement [`Effect::delay`] for this.
 //!
 //! # What is not done
 //!
-//! - **Putting an effect that delays into a rack that plays, or taking it out, moves the sound in time on one frame.**
-//!   When the limiter comes in, 5 ms of silence come before the sound goes on, 5 ms late. When it goes, 5 ms of the
-//!   sound are skipped. Both can click. Change such a chain while nothing plays, or use bypass.
-//! - **A new order while it plays** does not make up for a delay either: an effect that delays, moved to another
-//!   place, gives out there the 5 ms it took in at its old place.
 //! - **An effect of your own that says it delays and does not implement [`Effect::delay`]** is early by that much
 //!   while it is switched off, and its fade mixes two sounds that are out of step.
 //! - The key has no place of its own in the chain, no knobs and no delay: every effect hears the same one, as it was
@@ -267,6 +265,10 @@ struct Slot {
     /// How much of what the effect changes is heard, on its way, and where it was at the last frame.
     amount: Glide,
     now: f32,
+    /// For an effect that delays: how much of its delayed path is heard over the undelayed sound (0 while it is
+    /// entering or leaving, 1 while it stays). For an effect that does not delay this stays at 1 and is unused.
+    presence: Glide,
+    presence_now: f32,
     bypassed: bool,
     state: State,
     /// By how many frames the effect delays the sound, as it said when it was put in.
@@ -322,6 +324,8 @@ pub struct Rack {
     started: bool,
     /// The sound before an effect, for a place that fades.
     dry: [[f32; CHUNK]; 2],
+    /// The undelayed sound before an effect that delays, when its presence fades or warms up.
+    raw: [[f32; CHUNK]; 2],
     /// The key of the frames that are worked on, with silence for what is no number.
     key: [f32; CHUNK],
     faults: u64,
@@ -361,6 +365,7 @@ impl Rack {
             fade: (f64::from(DEFAULT_GLIDE_MS) * f64::from(sample_rate) / 1000.0 + 0.5) as usize,
             started: false,
             dry: [[0.0; CHUNK]; 2],
+            raw: [[0.0; CHUNK]; 2],
             key: [0.0; CHUNK],
             faults: 0,
         })
@@ -392,10 +397,29 @@ impl Rack {
         };
         let at = at.min(self.asked_len);
         let late = effect.latency();
+        let (amount, now, presence, presence_now) = if late > 0 {
+            // For a delaying effect, `presence` fades the whole delayed path in/out over the undelayed sound,
+            // while `amount` controls wet vs bypassed-delayed (both delayed by `late` frames).
+            (
+                resting(self.sample_rate, 1.0),
+                1.0,
+                resting(self.sample_rate, 0.0),
+                0.0,
+            )
+        } else {
+            (
+                resting(self.sample_rate, 0.0),
+                0.0,
+                resting(self.sample_rate, 1.0),
+                1.0,
+            )
+        };
         self.slots[free] = Some(Slot {
             effect,
-            amount: resting(self.sample_rate, 0.0),
-            now: 0.0,
+            amount,
+            now,
+            presence,
+            presence_now,
             bypassed: false,
             state: State::Coming,
             late,
@@ -421,6 +445,10 @@ impl Rack {
             if slot.state == State::Coming {
                 // It was never heard.
                 slot.state = State::Gone;
+            } else if slot.late > 0 {
+                slot.state = State::Leaving;
+                slot.warm = 0;
+                slot.presence.set(0.0);
             } else {
                 slot.state = State::Leaving;
                 slot.warm = 0;
@@ -460,7 +488,11 @@ impl Rack {
         {
             slot.state = State::Moving;
             slot.warm = 0;
-            slot.amount.set(0.0);
+            if slot.late > 0 {
+                slot.presence.set(0.0);
+            } else {
+                slot.amount.set(0.0);
+            }
         }
         self.changed();
         true
@@ -476,7 +508,13 @@ impl Rack {
         slot.bypassed = bypass;
         if slot.state == State::Staying {
             if started {
-                slot.turn();
+                if slot.late > 0 && slot.presence_now == 0.0 && !slot.presence.is_moving() {
+                    // Still warming up before entering: record the new target without disturbing `warm`.
+                    slot.amount = resting(sample_rate, slot.wanted());
+                    slot.now = slot.wanted();
+                } else {
+                    slot.turn();
+                }
             } else {
                 slot.amount = resting(sample_rate, slot.wanted());
                 slot.now = slot.wanted();
@@ -640,15 +678,38 @@ impl Rack {
                         slot.effect.reset();
                     }
                 }
-                State::Moving | State::Coming => {
+                State::Moving => {
                     slot.state = State::Staying;
-                    slot.turn();
+                    if slot.late > 0 {
+                        slot.effect.reset();
+                        slot.warm = slot.late;
+                        slot.presence = resting(self.sample_rate, 0.0);
+                        slot.presence_now = 0.0;
+                        slot.amount = resting(self.sample_rate, slot.wanted());
+                        slot.now = slot.wanted();
+                    } else {
+                        slot.turn();
+                    }
+                }
+                State::Coming => {
+                    slot.state = State::Staying;
+                    if slot.late > 0 {
+                        slot.warm = slot.late;
+                        slot.presence = resting(self.sample_rate, 0.0);
+                        slot.presence_now = 0.0;
+                        slot.amount = resting(self.sample_rate, slot.wanted());
+                        slot.now = slot.wanted();
+                    } else {
+                        slot.turn();
+                    }
                 }
                 State::Staying | State::Gone => {}
             }
             if !self.started && slot.state == State::Staying {
                 slot.amount = resting(self.sample_rate, slot.wanted());
                 slot.now = slot.wanted();
+                slot.presence = resting(self.sample_rate, 1.0);
+                slot.presence_now = 1.0;
                 slot.warm = 0;
             }
         }
@@ -671,6 +732,7 @@ impl Rack {
             heard,
             heard_len,
             dry,
+            raw,
             key: heard_key,
             faults,
             ..
@@ -684,95 +746,155 @@ impl Rack {
         });
         let [dry_left, dry_right] = dry;
         let (dry_left, dry_right) = (&mut dry_left[..frames], &mut dry_right[..frames]);
+        let [raw_left, raw_right] = raw;
+        let (raw_left, raw_right) = (&mut raw_left[..frames], &mut raw_right[..frames]);
         for index in &heard[..*heard_len] {
             let Some(slot) = &mut slots[*index] else {
                 continue;
             };
-            let (mut left, mut right) = (&mut left[..], &mut right[..]);
+            let (mut left, mut right, mut key) = (&mut left[..], &mut right[..], key);
             if slot.warm > 0 {
                 // It hears the sound before it is heard itself. What it makes of it is thrown away.
                 let run = slot.warm.min(frames);
                 let (now_left, rest_left) = std::mem::take(&mut left).split_at_mut(run);
                 let (now_right, rest_right) = std::mem::take(&mut right).split_at_mut(run);
-                let (unheard_left, unheard_right) = (&mut dry_left[..run], &mut dry_right[..run]);
-                unheard_left.copy_from_slice(now_left);
-                unheard_right.copy_from_slice(now_right);
-                match key {
-                    Some(key) => {
-                        slot.effect
-                            .process_with_key(unheard_left, unheard_right, &key[..run]);
+                let (now_key, rest_key) = match key {
+                    Some(k) => (Some(&k[..run]), Some(&k[run..])),
+                    None => (None, None),
+                };
+                let entering = slot.presence_now == 0.0 && !slot.presence.is_moving();
+                if entering {
+                    // Coming in or arriving at a new place: prime both the effect and its delay buffer, while
+                    // passing the undelayed sound through untouched until warmup ends.
+                    if !slot.bypassed {
+                        let (unheard_left, unheard_right) =
+                            (&mut dry_left[..run], &mut dry_right[..run]);
+                        unheard_left.copy_from_slice(now_left);
+                        unheard_right.copy_from_slice(now_right);
+                        match now_key {
+                            Some(k) => {
+                                slot.effect.process_with_key(unheard_left, unheard_right, k);
+                            }
+                            None => slot.effect.process(unheard_left, unheard_right),
+                        }
                     }
-                    None => slot.effect.process(unheard_left, unheard_right),
+                    let (primed_left, primed_right) = (&mut raw_left[..run], &mut raw_right[..run]);
+                    primed_left.copy_from_slice(now_left);
+                    primed_right.copy_from_slice(now_right);
+                    slot.effect.delay(primed_left, primed_right);
+                    slot.warm -= run;
+                    if slot.warm == 0 {
+                        slot.presence.set(1.0);
+                    }
+                } else {
+                    let (unheard_left, unheard_right) =
+                        (&mut dry_left[..run], &mut dry_right[..run]);
+                    unheard_left.copy_from_slice(now_left);
+                    unheard_right.copy_from_slice(now_right);
+                    match now_key {
+                        Some(k) => {
+                            slot.effect.process_with_key(unheard_left, unheard_right, k);
+                        }
+                        None => slot.effect.process(unheard_left, unheard_right),
+                    }
+                    slot.effect.delay(now_left, now_right);
+                    slot.warm -= run;
+                    if slot.warm == 0 {
+                        slot.amount.set(slot.wanted());
+                    }
                 }
-                slot.effect.delay(now_left, now_right);
-                slot.warm -= run;
-                if slot.warm == 0 {
-                    slot.amount.set(slot.wanted());
-                }
-                (left, right) = (rest_left, rest_right);
+                (left, right, key) = (rest_left, rest_right, rest_key);
             }
             let frames = left.len();
             if frames == 0 {
                 continue;
+            }
+            let presence_moving = slot.late > 0 && slot.presence.is_moving();
+            if slot.late > 0 && slot.presence_now == 0.0 && !presence_moving {
+                // Removed during entry warmup: leave the undelayed sound untouched.
+                continue;
+            }
+            let mut presences = [slot.presence_now; CHUNK];
+            if presence_moving {
+                raw_left[..frames].copy_from_slice(left);
+                raw_right[..frames].copy_from_slice(right);
+                for presence in &mut presences[..frames] {
+                    *presence = slot.presence.step();
+                    slot.presence_now = *presence;
+                }
             }
             let moving = slot.amount.is_moving();
             if slot.now == 0.0 && !moving {
                 if slot.late > 0 {
                     slot.effect.delay(left, right);
                 }
-                continue;
-            }
-            // The amount at each frame, and for how many frames the effect is heard at all: it runs for those and
-            // no longer, so a fade that ends within these frames ends there, however the sound is cut into blocks.
-            let mut amounts = [slot.now; CHUNK];
-            let mut run = frames;
-            if moving {
-                run = 0;
-                for (frame, amount) in amounts[..frames].iter_mut().enumerate() {
-                    *amount = slot.amount.step();
-                    slot.now = *amount;
-                    if *amount != 0.0 {
-                        run = frame + 1;
+            } else {
+                // The amount at each frame, and for how many frames the effect is heard at all: it runs for those and
+                // no longer, so a fade that ends within these frames ends there, however the sound is cut into blocks.
+                let mut amounts = [slot.now; CHUNK];
+                let mut run = frames;
+                if moving {
+                    run = 0;
+                    for (frame, amount) in amounts[..frames].iter_mut().enumerate() {
+                        *amount = slot.amount.step();
+                        slot.now = *amount;
+                        if *amount != 0.0 {
+                            run = frame + 1;
+                        }
                     }
                 }
-            }
-            let (left, after_left) = left.split_at_mut(run);
-            let (right, after_right) = right.split_at_mut(run);
-            let (dry_left, dry_right) = (&mut dry_left[..run], &mut dry_right[..run]);
-            dry_left.copy_from_slice(left);
-            dry_right.copy_from_slice(right);
-            match key {
-                Some(key) => slot.effect.process_with_key(left, right, &key[..run]),
-                None => slot.effect.process(left, right),
-            }
-            if slot.late > 0 {
-                // The sound that came in, as late as the effect's own: for the fade, and for when it is switched off.
-                slot.effect.delay(dry_left, dry_right);
-                if !after_left.is_empty() {
-                    slot.effect.delay(after_left, after_right);
+                let (left, after_left) = left.split_at_mut(run);
+                let (right, after_right) = right.split_at_mut(run);
+                let (dry_left, dry_right) = (&mut dry_left[..run], &mut dry_right[..run]);
+                dry_left.copy_from_slice(left);
+                dry_right.copy_from_slice(right);
+                match key {
+                    Some(key) => slot.effect.process_with_key(left, right, &key[..run]),
+                    None => slot.effect.process(left, right),
                 }
-            }
-            if left.iter().chain(right.iter()).any(|x| !x.is_finite()) {
-                left.copy_from_slice(dry_left);
-                right.copy_from_slice(dry_right);
-                slot.effect.reset();
-                *faults += 1;
-            } else if moving {
-                let wet = left.iter_mut().zip(right.iter_mut());
-                let dry = dry_left.iter().zip(dry_right.iter());
-                for (((left, right), (dry_left, dry_right)), amount) in wet.zip(dry).zip(amounts) {
-                    // At 1 the amount changes no bit, so the frame on which a fade in ends is not heard. A fade out
-                    // ends before the frame at 0: the effect is not run for that one.
-                    if amount != 1.0 {
-                        *left = *dry_left + amount * (*left - *dry_left);
-                        *right = *dry_right + amount * (*right - *dry_right);
+                if slot.late > 0 {
+                    // The sound that came in, as late as the effect's own: for the fade, and for when it is switched off.
+                    slot.effect.delay(dry_left, dry_right);
+                    if !after_left.is_empty() {
+                        slot.effect.delay(after_left, after_right);
                     }
                 }
+                if left.iter().chain(right.iter()).any(|x| !x.is_finite()) {
+                    left.copy_from_slice(dry_left);
+                    right.copy_from_slice(dry_right);
+                    slot.effect.reset();
+                    *faults += 1;
+                } else if moving {
+                    let wet = left.iter_mut().zip(right.iter_mut());
+                    let dry = dry_left.iter().zip(dry_right.iter());
+                    for (((left, right), (dry_left, dry_right)), amount) in
+                        wet.zip(dry).zip(amounts)
+                    {
+                        // At 1 the amount changes no bit, so the frame on which a fade in ends is not heard. A fade out
+                        // ends before the frame at 0: the effect is not run for that one.
+                        if amount != 1.0 {
+                            *left = *dry_left + amount * (*left - *dry_left);
+                            *right = *dry_right + amount * (*right - *dry_right);
+                        }
+                    }
+                }
+                if slot.now == 0.0 && !slot.amount.is_moving() && slot.late == 0 {
+                    // Switched off or on its way out: no old sound waits in it. One that delays holds the sound that
+                    // is on its way and is left as it is.
+                    slot.effect.reset();
+                }
             }
-            if slot.now == 0.0 && !slot.amount.is_moving() && slot.late == 0 {
-                // Switched off or on its way out: no old sound waits in it. One that delays holds the sound that
-                // is on its way and is left as it is.
-                slot.effect.reset();
+            if presence_moving {
+                let delayed = left.iter_mut().zip(right.iter_mut());
+                let raw = raw_left[..frames].iter().zip(raw_right[..frames].iter());
+                for (((left, right), (raw_left, raw_right)), presence) in
+                    delayed.zip(raw).zip(presences)
+                {
+                    if presence != 1.0 {
+                        *left = *raw_left + presence * (*left - *raw_left);
+                        *right = *raw_right + presence * (*right - *raw_right);
+                    }
+                }
             }
         }
     }
@@ -1294,8 +1416,8 @@ mod tests {
         assert!(rack.remove(0));
         assert_eq!(rack.latency(), 0);
         let heard = rising(&mut rack, 100, FADE + 50, 100);
-        // It fades out three frames late, and from the frame after its fade the sound is as it came.
-        assert_eq!(heard[FADE - 1], before(100 + FADE - 1));
+        // It fades smoothly to the undelayed sound, reaching it on the fade's last frame with no jump.
+        assert_eq!(heard[FADE - 1], (1 + 100 + FADE - 1) as f32);
         assert!((FADE..FADE + 50).all(|n| heard[n] == (1 + 100 + n) as f32));
         assert_eq!(seen.resets.load(Ordering::Relaxed), 1);
         let mut back = rack.take_removed().unwrap();
@@ -1625,6 +1747,106 @@ mod tests {
         assert_eq!(bits(&right), bits(&wanted_right));
     }
 
+    fn tone(frames: usize) -> Vec<f32> {
+        let step = core::f32::consts::TAU * 220.0 / 48_000.0;
+        (0..frames).map(|n| (n as f32 * step).sin() * 0.8).collect()
+    }
+
+    #[test]
+    fn inserting_a_limiter_while_playing_fades_without_a_click() {
+        let mut rack = rack(vec![]);
+        let mut limiter = make(Kind::Limiter, 48_000).ok().unwrap();
+        limiter.set(0, -6.0);
+        let late = limiter.latency();
+        assert!(late > 0);
+        let (mut left, mut right) = (tone(4_000), tone(4_000));
+        rack.process(&mut left[..1_000], &mut right[..1_000])
+            .unwrap();
+        assert!(rack.insert(0, limiter).is_ok());
+        assert_eq!(rack.latency(), late);
+        rack.process(&mut left[1_000..], &mut right[1_000..])
+            .unwrap();
+        // No click or 5 ms silence hole anywhere across the insert, warmup, and fade-in.
+        assert!(step(&left) < 0.03, "max step {}", step(&left));
+        assert!(peak(&left[1_000..1_000 + FADE + late]) > 0.75);
+        // Once settled, the ceiling holds.
+        let ceiling = 10.0_f32.powf(-6.0 / 20.0);
+        assert!(
+            peak(&left[3_000..]) <= ceiling + 1e-5,
+            "peak {} > {ceiling}",
+            peak(&left[3_000..])
+        );
+    }
+
+    #[test]
+    fn removing_a_limiter_while_playing_fades_without_a_click() {
+        for bypassed in [false, true] {
+            let mut limiter = make(Kind::Limiter, 48_000).ok().unwrap();
+            limiter.set(0, -6.0);
+            let mut rack = rack(vec![limiter]);
+            if bypassed {
+                assert!(rack.set_bypass(0, true));
+            }
+            let (mut left, mut right) = (tone(4_000), tone(4_000));
+            rack.process(&mut left[..1_500], &mut right[..1_500])
+                .unwrap();
+            assert!(rack.remove(0));
+            assert_eq!(rack.latency(), 0);
+            rack.process(&mut left[1_500..], &mut right[1_500..])
+                .unwrap();
+            assert!(
+                step(&left[500..]) < 0.03,
+                "bypassed={bypassed}, max step {}",
+                step(&left[500..])
+            );
+            assert!(rack.take_removed().is_some());
+            assert!(rack.take_removed().is_none());
+            // Back to the full undelayed tone after the fade out.
+            assert!(peak(&left[3_000..]) > 0.79);
+        }
+    }
+
+    #[test]
+    fn moving_a_limiter_while_playing_fades_without_a_click() {
+        let mut limiter = make(Kind::Limiter, 48_000).ok().unwrap();
+        limiter.set(0, -6.0);
+        let mut rack = rack(vec![times(1.0), limiter]);
+        let (mut left, mut right) = (tone(5_000), tone(5_000));
+        rack.process(&mut left[..1_000], &mut right[..1_000])
+            .unwrap();
+        assert!(rack.move_to(1, 0));
+        rack.process(&mut left[1_000..], &mut right[1_000..])
+            .unwrap();
+        assert!(step(&left[500..]) < 0.03, "max step {}", step(&left[500..]));
+        let ceiling = 10.0_f32.powf(-6.0 / 20.0);
+        assert!(peak(&left[4_000..]) <= ceiling + 1e-5);
+    }
+
+    #[test]
+    fn removing_a_limiter_mid_warmup_and_mid_fade_in_does_not_click() {
+        for remove_at in [1_000 + FADE + 60, 1_000 + FADE + 240 + 120] {
+            let mut rack = rack(vec![]);
+            let mut limiter = make(Kind::Limiter, 48_000).ok().unwrap();
+            limiter.set(0, -6.0);
+            let (mut left, mut right) = (tone(4_500), tone(4_500));
+            rack.process(&mut left[..1_000], &mut right[..1_000])
+                .unwrap();
+            assert!(rack.insert(0, limiter).is_ok());
+            rack.process(&mut left[1_000..remove_at], &mut right[1_000..remove_at])
+                .unwrap();
+            assert!(rack.remove(0));
+            rack.process(&mut left[remove_at..], &mut right[remove_at..])
+                .unwrap();
+            assert!(
+                step(&left) < 0.03,
+                "remove_at={remove_at}, max step {}",
+                step(&left)
+            );
+            assert!(rack.take_removed().is_some());
+            assert!(peak(&left[3_800..]) > 0.79);
+        }
+    }
+
     /// A piece with every ready effect in which everything is changed on a set frame, played in blocks of `block`.
     fn piece(block: usize) -> Vec<u32> {
         let effects = Kind::ALL
@@ -1632,7 +1854,7 @@ mod tests {
             .map(|kind| make(*kind, 48_000).ok().unwrap());
         let mut rack = rack(effects.collect());
         assert_eq!(Kind::ALL[7], Kind::Limiter);
-        let (mut left, mut right) = (noises(5, 6_000), noises(6, 6_000));
+        let (mut left, mut right) = (noises(5, 7_600), noises(6, 7_600));
         let mut at = 0;
         let mut play = |rack: &mut Rack, frames: usize| {
             let (l, r) = (&mut left[at..at + frames], &mut right[at..at + frames]);
@@ -1658,9 +1880,16 @@ mod tests {
         );
         assert!(rack.set_bypass(7, false) && rack.set(7, 0, -9.0));
         play(&mut rack, 1_500);
+        assert!(rack.move_to(7, 2));
         assert!(rack.set_bypass(2, false) && rack.set(1, 0, 3.0));
         play(&mut rack, 1_600);
-        assert_eq!((at, rack.faults()), (6_000, 0));
+        assert!(rack.remove(2));
+        assert!(
+            rack.insert(1, make(Kind::Limiter, 48_000).ok().unwrap())
+                .is_ok()
+        );
+        play(&mut rack, 1_600);
+        assert_eq!((at, rack.faults()), (7_600, 0));
         let mut all = bits(&left);
         all.extend(bits(&right));
         all
@@ -1668,7 +1897,7 @@ mod tests {
 
     #[test]
     fn the_block_size_changes_no_bit() {
-        let whole = piece(6_000);
+        let whole = piece(7_600);
         for block in [1, 7, 64, 100, 128, 1_000] {
             assert!(piece(block) == whole, "blocks of {block}");
         }
