@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `Stretch`: slowed down, a note that sounds no longer dips before the
+  next note because of that note. What is compared to find a piece's place
+  now ends before the next attack where no candidate reaches it. Notes at
+  A2 stay within 0.6 dB before the next note at 0.5 and 0.75 times the
+  speed, where the worst of sixteen dipped by 9.5 dB. At 0.9 times the
+  speed little changes and faster nothing, and under about 125 Hz a dip of
+  2 to 7 dB before the worst note remains: at E1 at half the speed it is
+  7.3 dB, and was 5.5. A recording that is slowed down does not have the
+  same samples as before.
+
 ## 0.7.0 (2026-12-25)
 
 ### Added
