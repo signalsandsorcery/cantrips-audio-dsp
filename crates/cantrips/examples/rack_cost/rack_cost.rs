@@ -32,6 +32,10 @@ const KEPT: u32 = 1;
 const RESERVED: u32 = 11;
 /// Delay boxes that the last case takes memory for.
 const RESERVE: usize = 4;
+/// The duck alone, under a key that is loud for sixteen blocks and silent for sixteen, so that it always goes down
+/// or comes back; and the duck under a silent key, where it changes nothing.
+const DUCKED: u32 = 17;
+const SILENT_KEY: u32 = 18;
 /// Blocks of noise that go round as the sound.
 const NOISE: usize = 64;
 
@@ -39,6 +43,8 @@ struct Rig {
     case: u32,
     rack: Rack,
     noise: [Vec<f32>; 2],
+    /// What the duck listens to, as long as the noise. Empty in a case without a key.
+    key: Vec<f32>,
     audio: [[f32; BLOCK]; 2],
     played: usize,
     kept: Vec<Box<dyn Effect>>,
@@ -96,8 +102,11 @@ impl Rig {
             self.rack.set_bypass((turn / 2) % 5, turn.is_multiple_of(2));
         }
         self.played += 1;
-        // The two sides have one length.
-        let _ = self.rack.process(left, right);
+        // The two sides and the key have one length.
+        let _ = match self.key.get(from..from + BLOCK) {
+            Some(key) => self.rack.process_with_key(left, right, key),
+            None => self.rack.process(left, right),
+        };
         black_box(left[0] + right[0]);
     }
 }
@@ -110,7 +119,8 @@ impl Rig {
 /// in memory that was taken at the start, while others go; 12 to 15 one effect, the equalizer, the compressor, the
 /// limiter and the reverb; 16 all nine that need no key.
 ///
-/// The duck is not among them: it needs a key, and no case here has one yet.
+/// The duck needs a key, so it has cases of its own: 17 the duck alone under a key that comes and goes, 18 the
+/// duck alone under a silent key.
 #[unsafe(no_mangle)]
 pub extern "C" fn prepare(case: u32) -> u32 {
     let kinds: Vec<Kind> = match case {
@@ -120,6 +130,7 @@ pub extern "C" fn prepare(case: u32) -> u32 {
         7 => FIVE.iter().copied().cycle().take(16).collect(),
         12..=15 => vec![Kind::ALL[case as usize - 7]],
         16 => Kind::ALL[..9].to_vec(),
+        DUCKED | SILENT_KEY => vec![Kind::Duck],
         _ => return 0,
     };
     let Ok(mut rack) = Rack::new(RATE) else {
@@ -137,6 +148,21 @@ pub extern "C" fn prepare(case: u32) -> u32 {
         case,
         rack,
         noise: [noise(1), noise(2)],
+        key: match case {
+            // Noise at full level for sixteen blocks, then silence for sixteen.
+            DUCKED => (noise(3).chunks(BLOCK).enumerate())
+                .flat_map(|(block, samples)| {
+                    let level = if (block / 16).is_multiple_of(2) {
+                        4.0
+                    } else {
+                        0.0
+                    };
+                    samples.iter().map(move |sample| level * sample)
+                })
+                .collect(),
+            SILENT_KEY => vec![0.0; NOISE * BLOCK],
+            _ => Vec::new(),
+        },
         audio: [[0.0; BLOCK]; 2],
         played: 0,
         // Room for every run of the last case, so that only the boxes ask for memory.

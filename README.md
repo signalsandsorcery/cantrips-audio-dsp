@@ -313,7 +313,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **A second input** (after 0.7.0): `process_with_key` lets every effect hear one more sound, the key, which is not
   changed. The duck listens to it: it turns its sound down while the key is loud, as a bass makes room for a kick.
   The other nine give the same bits with a key and without one. Which sound the key is, your app decides: take it
-  after the source's own effects and before its fader.
+  after the source's own effects and before its fader. The duck's Amount is what a key at full level takes: a kick
+  that peaks at -6 dBFS takes four fifths of it, and a softer kick less.
 - **Nothing clicks.** Each place fades over 10 ms when its effect is switched off or on, put in, moved or taken out. A
   new order is numbered at once and heard after that fade.
 - **Nothing is made or dropped while it plays.** `insert` takes a finished effect; one that was removed waits until

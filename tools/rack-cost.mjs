@@ -13,6 +13,7 @@ const cases = [
   'making a delay box in memory that is new to the program, and keeping it',
   'making a delay box in memory taken at the start for 4, while others go and a chorus is made between',
   'equalizer, three bands turned', 'compressor at work', 'limiter at work', 'reverb', 'all nine',
+  'duck, under a key that comes and goes', 'duck, under a silent key',
 ];
 const RUNS = 15;
 const BLOCK_NS = (128 / 48_000) * 1e9;
