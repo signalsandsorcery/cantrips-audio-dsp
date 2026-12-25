@@ -48,6 +48,7 @@
 //! - The two ends share a small piece of memory, and the end that is dropped last frees it. Drop the writer on a
 //!   thread that may free memory, or keep the reader until the audio has stopped.
 //! - A target without atomic operations on 32 bits cannot build this.
+//! - In a browser the tests have one thread: there the test with two threads is left out.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};

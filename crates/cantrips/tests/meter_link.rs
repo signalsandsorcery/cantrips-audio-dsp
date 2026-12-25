@@ -225,6 +225,10 @@ fn the_size_of_the_blocks_changes_nothing() {
 ///
 /// On a machine with one free core the threads take turns and few spikes are written in the time. Then the test
 /// says less, but what it says still holds.
+///
+/// Not in a browser: wasm32 has no threads here (a spawn there aborts the program), so on the web this is not
+/// tested, and the other tests of this file are.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn between_two_threads_every_peak_arrives_once() {
     const SPIKES: usize = 50_000;
