@@ -565,10 +565,43 @@ fn strokes_that_ring_are_each_heard_once_when_slowed_down() {
 }
 
 #[test]
-fn sped_up_a_roll_loses_no_more_than_it_did() {
-    // Strokes 50 ms apart are too many for the pieces at 1.5 times the speed: some are off their time. Which ones
-    // depends on where the pieces happen to fall, so five rolls are played that differ in their noise alone. Measured:
-    // 4 to 12 of 38 strokes more than 5 ms off, the furthest 8.0 to 16.5 ms. This holds what there is.
+fn sped_up_hits_40_ms_apart_are_each_heard_once_and_on_time() {
+    // With a whole fade kept clear on each side of every cut, the pieces fell behind their place: the clicks came
+    // more slowly than asked, and a quarter of them a whole click late.
+    let apart = 1_920;
+    let sound = clicks_every(apart);
+    for speed in [1.2, 1.5] {
+        let heard = all(&sound, speed);
+        // A click begins where sound follows 5 ms of silence.
+        let begins: Vec<usize> = (240..heard.len())
+            .filter(|n| heard[*n] != 0.0 && heard[n - 240..*n].iter().all(|x| *x == 0.0))
+            .collect();
+        // All but the first, which has no silence before it.
+        assert_eq!(begins.len(), HITS * HIT / apart - 1, "speed {speed}");
+        for (click, at) in begins.iter().enumerate() {
+            let due = ((click + 1) * apart) as f64 / speed;
+            let off = (*at as f64 - due) * 1_000.0 / f64::from(RATE);
+            assert!(
+                off.abs() < 5.0,
+                "speed {speed}: click {} is {off:.1} ms from its time",
+                click + 1
+            );
+            // Its first frame is 0.5 in the recording. A fade may take a little of it: 0.42 is the least measured.
+            assert!(
+                heard[*at].abs() > 0.4,
+                "speed {speed}: click {} begins at {}",
+                click + 1,
+                heard[*at]
+            );
+        }
+    }
+}
+
+#[test]
+fn sped_up_a_roll_keeps_every_stroke_near_its_time() {
+    // Strokes 50 ms apart at 1.5 times the speed. Which strokes went wrong depended on where the pieces happened to
+    // fall (4 to 13 of 38 more than 5 ms off, the furthest 8 to 17 ms), so five rolls are played that differ in their
+    // noise alone.
     let (apart, speed) = (2_400, 1.5);
     for seed in [1, 2, 3, 4, 5] {
         let (sound, count) = strokes_of(seed, apart, 500.0, false);
@@ -580,23 +613,44 @@ fn sped_up_a_roll_loses_no_more_than_it_did() {
         };
         // For each stroke, how far the nearest rise is from its time, in ms. The count finds a stroke a little before
         // its first frame, in the recording as in what is heard, and that lead is taken off.
-        let off: Vec<f64> = (1..=count)
-            .map(|stroke| {
-                let begin = (stroke * apart) as f64;
-                let lead = nearest(&own, begin);
-                nearest(&heard, begin / speed + lead).abs() * 1_000.0 / f64::from(RATE)
-            })
-            .collect();
-        let far = off.iter().filter(|ms| **ms > 5.0).count();
-        let furthest = off.iter().copied().fold(0.0, f64::max);
-        assert!(
-            3 * far <= count,
-            "roll {seed}: {far} of {count} strokes are more than 5 ms off"
-        );
-        assert!(
-            furthest < 20.0,
-            "roll {seed}: a stroke is {furthest:.1} ms from its time"
-        );
+        for stroke in 1..=count {
+            let begin = (stroke * apart) as f64;
+            let lead = nearest(&own, begin);
+            let off = nearest(&heard, begin / speed + lead).abs() * 1_000.0 / f64::from(RATE);
+            assert!(
+                off < 5.0,
+                "roll {seed}: stroke {stroke} is {off:.1} ms from its time"
+            );
+        }
+    }
+}
+
+#[test]
+fn slowed_down_an_attack_is_the_recording_itself_while_it_is_heard() {
+    // Clicks over a tone, so that every sample tells where it is from. For the 2 ms of each click nothing is faded:
+    // the samples are the recording's own. Sped up there is not always room for that, and a fade may take up to
+    // 1.5 dB of a hit.
+    let tone = |n: usize| (0.2 * (TAU * 220.0 * n as f64 / f64::from(RATE)).sin()) as f32;
+    let side: Vec<f32> = clicks()
+        .iter()
+        .enumerate()
+        .map(|(n, x)| x + tone(n))
+        .collect();
+    let sound = [side.clone(), side.clone()];
+    for speed in [0.5, 0.7, 0.9] {
+        let mut stretch = Stretch::new(RATE);
+        stretch.set_speed(speed);
+        stretch.set_loop(Some((0, HITS * HIT)));
+        let round = (HITS * HIT) as f64 / speed;
+        let [heard, _] = play(&mut stretch, &sound, 128, round as usize - 1_000);
+        for hit in 1..HITS - 1 {
+            // The click's first frame is a jump of 0.5: the first such within 6 ms of its time.
+            let due = ((hit * HIT) as f64 / speed) as usize;
+            let at = (due - 288..due + 288).find(|n| (heard[*n] - heard[n - 1]).abs() > 0.3);
+            let at = at.unwrap_or_else(|| panic!("speed {speed}: hit {hit} is not found"));
+            let own = &side[hit * HIT..hit * HIT + 96];
+            assert_eq!(&heard[at..at + 96], own, "speed {speed}, hit {hit}");
+        }
     }
 }
 
@@ -612,17 +666,19 @@ fn a_tone_before_a_hit_keeps_its_level() {
         .map(|(n, x)| x + tone(n))
         .collect();
     let sound = [side.clone(), side];
-    for speed in [0.5, 1.1] {
+    for speed in [0.5, 1.1, 1.5, 2.0] {
         let mut stretch = Stretch::new(RATE);
         stretch.set_speed(speed);
         stretch.set_loop(Some((0, HITS * HIT)));
         let round = (HITS * HIT) as f64 / speed;
         let [heard, _] = play(&mut stretch, &sound, 128, round as usize - 1_000);
-        // The 40 ms before each hit, a period at a time. The hit may be up to 4 ms early.
+        // The 40 ms before each hit and the 30 ms after it, a period at a time. The hit may be up to 4 ms early or
+        // late, and lasts 2 ms.
         let mut least = f64::INFINITY;
-        for hit in 1..HITS {
+        for hit in 1..HITS - 1 {
             let due = ((hit * HIT) as f64 / speed) as usize;
-            for from in (due - 1_920..due - 192 - PERIOD).step_by(PERIOD / 4) {
+            let before = (due - 1_920..due - 192 - PERIOD).step_by(PERIOD / 4);
+            for from in before.chain((due + 336..due + 1_776).step_by(PERIOD / 4)) {
                 let square: f64 = heard[from..from + PERIOD]
                     .iter()
                     .map(|x| f64::from(*x).powi(2))
@@ -631,7 +687,7 @@ fn a_tone_before_a_hit_keeps_its_level() {
             }
         }
         println!("speed {speed}: the tone is at least {least:.2} dB of what it was");
-        assert!(least > -1.5, "speed {speed}: the tone drops by {least} dB");
+        assert!(least > -0.5, "speed {speed}: the tone drops by {least} dB");
     }
 }
 

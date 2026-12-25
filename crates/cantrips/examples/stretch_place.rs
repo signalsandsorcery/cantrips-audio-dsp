@@ -12,8 +12,8 @@
 //! drums whose tails ring into the next hit over the low tone. A period of 55 Hz is longer than the stretch's search is
 //! wide. A hit begins at its full level on one frame, so its first frame can be read off.
 //!
-//! A second table asks of two seconds of each of four recordings, played once: is every hit heard, heard once, and
-//! within 5 ms of its time? There the hits are counted as an ear would, by fast rises of the level, so that strokes of
+//! A second table asks of two seconds of each of four recordings, played once at four speeds: is every hit heard,
+//! heard once, and within 5 ms of its time? There the hits are counted as an ear would, by fast rises of the level, so that strokes of
 //! noise can be counted too: clicks 40 ms apart, a snare roll with a stroke every 50 ms, hi-hats every 60 ms, and the
 //! drums over the low tone.
 
@@ -293,7 +293,7 @@ fn main() {
         ("hi-hats, 60 ms apart", strokes(2_880, 250.0, true), 2_880),
         ("drums over 55 Hz, 125 ms", recording(Kind::Drums), HIT),
     ] {
-        for speed in [0.5, 0.7, 1.5] {
+        for speed in [0.5, 0.7, 1.5, 2.0] {
             let (hits, missed, doubled, off, furthest) = heard_once(&side, &every(apart), speed);
             println!(
                 "{name:<28} {speed:>5.2} {hits:>5} {missed:>7} {doubled:>8} {off:>13} {furthest:>12.1}"

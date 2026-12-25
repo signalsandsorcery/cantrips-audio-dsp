@@ -30,6 +30,16 @@
   of its place and go on from there, with strokes early or double. Now each
   is heard once: tested with clicks 40 to 100 ms apart, a snare roll with a
   stroke every 50 ms and hi-hats every 60 ms, at 0.5 and 0.7 of the speed.
+- `Stretch`: sped up, hits less than about 45 ms apart came more slowly
+  than asked: the pieces fell behind their place, and at 1.5 times the
+  speed a quarter of the clicks 40 ms apart were heard a whole click late.
+  A cut needed a whole fade clear of hits on each side, and there was not
+  that much room. Now, at speeds over 1, a hit may lie in the first eighth
+  of what fades out or come in the last quarter of what fades in, at most
+  1.5 dB quieter in its first frames. Clicks 40 ms apart and a roll with a
+  stroke every 50 ms are each heard once and within 5 ms at 1.2 and 1.5
+  times the speed. At twice the speed such hits are still not all kept.
+  A recording that is sped up does not have the same samples as before.
 - The module text of `cantrips::stretch` named an author of its method with
   the wrong first letter: it is W. Verhelst and M. Roelands.
 

@@ -33,7 +33,8 @@
 //! across it. So the sound a little ahead is searched for attacks, and pieces are laid towards one. After silence it falls
 //! on its exact time. Where something sounds before it, the piece that brings it begins within 4 ms of the exact place,
 //! where it agrees best with what sounds, and the attack is that much early or late. While it is heard nothing is faded,
-//! and no later piece goes back before it.
+//! and no later piece goes back before it. Sped up, there is less room: an attack may then lie in the first eighth of
+//! what fades out, or come in the last quarter of what fades in.
 //!
 //! **Another pitch** is a second step. The pieces are laid so that the result lasts longer by as much as the pitch goes up,
 //! and that result is then read faster by the same amount, with the sampler's windowed sinc between its samples. Upwards,
@@ -57,11 +58,10 @@
 //!   agrees best with going straight on. `examples/stretch_place.rs` measures it. An attack after silence is on its frame.
 //! - An attack that is less than about 8 dB stronger than what sounds before it is not looked for, and can sound twice when
 //!   it is slowed down.
-//! - Attacks 40 ms apart and more are each heard once when they are slowed down; closer ones were not tried. Sped up, attacks
-//!   that close are too many for the pieces: at 1.5 times the speed a quarter of the clicks 40 ms apart are lost
-//!   (`examples/stretch_place.rs` counts them). Of the strokes of a roll 50 ms apart, a tenth to a third are more than 5 ms
-//!   from their time, the furthest 8 to 17 ms, in five rolls that differ in their noise alone. Which strokes it is depends on
-//!   where the pieces happen to fall.
+//! - Attacks 40 ms apart and more are each heard once and within 5 ms of their time from half the speed to 1.5 times the
+//!   speed; closer ones were not tried. Sped up, an attack can be up to 1.5 dB quieter in its first frames: it may lie where
+//!   a fade begins or ends. At twice the speed attacks less than about 60 ms apart are too many for pieces of 35 ms: of 48
+//!   clicks 40 ms apart one is lost and 14 are 5 to 8 ms from their time. `examples/stretch_place.rs` counts them.
 //! - A noise that dies away fast, such as a closed hi-hat, has a tail that gets louder again for a moment when it is slowed
 //!   down: a piece reads a louder part of the tail a second time. In the test at half the speed that is more than 20 dB
 //!   under the stroke.
@@ -761,8 +761,16 @@ impl Stretch {
             (wanted - reach - 2 * settled - back).min(same - settled),
             ahead.max(same + half),
         );
+        // Sped up, there is less room between attacks than a whole fade on each side of a cut takes: with attacks 40 ms
+        // apart the pieces fell behind their place, and the sound was slower than asked. So an attack may then lie in
+        // the first eighth of what fades out, or come in the last quarter of what fades in. There the fade takes at
+        // most 1.5 dB of it.
+        let (early, late) = match self.pace > 1.0 {
+            true => (half / 8, half - half / 4),
+            false => (0, half),
+        };
         self.attacks.find(sound, self.path, look, |attack| {
-            if attack < same - settled {
+            if attack < same - settled + early {
                 heard = Some(attack);
             } else if attack < same + half {
                 now = true;
@@ -780,7 +788,7 @@ impl Stretch {
             let least = heard.map_or(0, |attack| attack + settled).max(0);
             let (from, count) = match next {
                 Some(attack) => {
-                    let left = ((attack as f64 - place) / self.pace).max(half as f64);
+                    let left = ((attack as f64 - place) / self.pace).max(late as f64);
                     let from = attack - left.round() as i64;
                     exact = Some(from.max(least));
                     match (from - same).abs() <= reach / 2 {
