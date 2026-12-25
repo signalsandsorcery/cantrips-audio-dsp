@@ -8,10 +8,11 @@ import { cpus, loadavg } from 'node:os';
 // The cases of crates/cantrips/examples/rack_cost/rack_cost.rs, in its order.
 const cases = [
   'an empty rack', 'delay with ping-pong', 'chorus', 'filter that sweeps', 'drive at half mix', 'tremolo',
-  'all five', 'sixteen effects', 'all five, a fade always under way',
+  'the first five', 'sixteen effects', 'the first five, a fade always under way',
   'making a delay box with 3 s of memory a side, and dropping it',
   'making a delay box in memory that is new to the program, and keeping it',
   'making a delay box in memory taken at the start for 4, while others go and a chorus is made between',
+  'equalizer, three bands turned', 'compressor at work', 'limiter at work', 'reverb', 'all nine',
 ];
 const RUNS = 15;
 const BLOCK_NS = (128 / 48_000) * 1e9;
@@ -62,7 +63,7 @@ cases.forEach((name, number) => {
   const show = (ns) => `${Math.round(ns)} ns, ${((100 * ns) / BLOCK_NS).toFixed(3)} % of a block`;
   console.log(`${name}: median ${show(each[RUNS >> 1])}; slowest run ${show(each[RUNS - 1])}`);
   // A program's memory only grows. What the case had asked its host for when it was ready, and in its runs:
-  if (number >= 9) {
+  if (number >= 9 && number <= 11) {
     console.log(`  memory: ${ready.toFixed(1)} MB when ready, ${(megabytes() - ready).toFixed(1)} MB more after the runs`);
   }
 });

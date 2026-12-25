@@ -179,10 +179,10 @@ fn tremolo(rate: u32) -> u64 {
     })
 }
 
-/// The five ready effects in a rack, with knobs turned, one switched off and on, one moved and one taken out.
+/// The first five ready effects in a rack, with knobs turned, one switched off and on, one moved and one taken out.
 fn rack(rate: u32) -> u64 {
     let mut rack = Rack::new(rate).unwrap();
-    for kind in Kind::ALL {
+    for &kind in &Kind::ALL[..5] {
         assert!(rack.insert(usize::MAX, make(kind, rate).unwrap()).is_ok());
     }
     played(|block, left, right| {
@@ -193,6 +193,35 @@ fn rack(rate: u32) -> u64 {
             30 => assert!(rack.set_bypass(1, true)),
             40 => assert!(rack.move_to(0, 4)),
             50 => assert!(rack.set_bypass(0, false) && rack.remove(1)),
+            _ => {}
+        }
+        rack.process(left, right).unwrap();
+    })
+}
+
+/// The four ready effects that came later, in a rack: equalizer, compressor, limiter and reverb, with knobs turned,
+/// the limiter, which delays, switched off and on, and the equalizer moved behind the reverb.
+fn later_rack(rate: u32) -> u64 {
+    let mut rack = Rack::new(rate).unwrap();
+    for kind in [
+        Kind::Equalizer,
+        Kind::Compressor,
+        Kind::Limiter,
+        Kind::Reverb,
+    ] {
+        assert!(rack.insert(usize::MAX, make(kind, rate).unwrap()).is_ok());
+    }
+    // Before the first frame: bass up, a low threshold, a ceiling of -6 dB.
+    assert!(rack.set(0, 0, 9.0) && rack.set(1, 0, -30.0) && rack.set(2, 0, -6.0));
+    played(|block, left, right| {
+        match block {
+            // The bell and its width, the compressor's ratio and gain, the room's decay and mix.
+            10 => assert!(rack.set(0, 1, -12.0) && rack.set(0, 5, 4.0)),
+            20 => assert!(rack.set(1, 1, 12.0) && rack.set(1, 5, 6.0) && rack.set(3, 1, 0.6)),
+            30 => assert!(rack.set_bypass(2, true) && rack.set(3, 0, 0.5)),
+            // After the move the limiter is the second: its ceiling, and then its release as it comes back.
+            40 => assert!(rack.move_to(0, 3) && rack.set(1, 0, -20.0)),
+            50 => assert!(rack.set_bypass(1, false) && rack.set(1, 1, 250.0)),
             _ => {}
         }
         rack.process(left, right).unwrap();
@@ -249,7 +278,7 @@ type Effect = fn(u32) -> u64;
 #[test]
 fn every_effect_gives_the_recorded_bits() {
     let mut found = vec![("clip", 0, clip())];
-    let effects: [(&str, Effect); 9] = [
+    let effects: [(&str, Effect); 10] = [
         ("drive", drive),
         ("reverb", reverb),
         ("equalizer", equalizer),
@@ -259,6 +288,7 @@ fn every_effect_gives_the_recorded_bits() {
         ("chorus", chorus),
         ("tremolo", tremolo),
         ("rack", rack),
+        ("later rack", later_rack),
     ];
     for (name, effect) in effects {
         found.extend([44_100, 48_000].map(|rate| (name, rate, effect(rate))));
@@ -283,6 +313,8 @@ fn every_effect_gives_the_recorded_bits() {
         ("tremolo", 48_000, 0x6305_0cb9_4986_af38),
         ("rack", 44_100, 0xd07d_9178_dc64_cdc3),
         ("rack", 48_000, 0x6e40_b558_2524_6f31),
+        ("later rack", 44_100, 0x2fec_9c99_9edb_b02c),
+        ("later rack", 48_000, 0xed66_3aad_8162_5257),
     ];
     let list = |all: &[(&str, u32, u64)]| {
         let lines = all.iter().map(|(n, r, h)| format!("{n} {r}: {h:#018x}\n"));

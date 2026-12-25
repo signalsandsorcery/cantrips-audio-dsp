@@ -302,8 +302,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-- **Up to sixteen effects,** each with knobs by number. `rack::make` has five ready: a delay, a chorus, a filter with a
-  sweep, a drive and a tremolo. Your own go in beside them: implement `rack::Effect`.
+- **Up to sixteen effects,** each with knobs by number. `rack::make` has nine ready: a delay, a chorus, a filter with a
+  sweep, a drive, a tremolo, an equalizer of three bands, a compressor, a limiter and a reverb. Your own go in beside
+  them: implement `rack::Effect`.
+- **The limiter's ceiling holds, and nothing adds gain by itself.** No sample leaves the limiter above its ceiling. A
+  sound that stays under the ceiling, or under the compressor's knee, comes out as it went in, bit for bit (from the
+  limiter 5 ms later). The compressor has a Gain knob, and it starts at 0 dB.
+- **It says how late it is.** The limiter looks 5 ms ahead, so it delays the sound by 5 ms. `Rack::latency` gives the
+  sum in frames. Bypass keeps that time, so the figure changes only when such an effect is put in or taken out.
 - **Nothing clicks.** Each place fades over 10 ms when its effect is switched off or on, put in, moved or taken out. A
   new order is numbered at once and heard after that fade.
 - **Nothing is made or dropped while it plays.** `insert` takes a finished effect; one that was removed waits until

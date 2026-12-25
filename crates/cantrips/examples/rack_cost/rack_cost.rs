@@ -38,7 +38,8 @@ struct Rig {
 
 thread_local!(static RIG: RefCell<Option<Rig>> = const { RefCell::new(None) });
 
-/// One of the five with something to do: repeats that cross sides, a filter that sweeps, a drive that mixes.
+/// One of the ready effects with something to do: repeats that cross sides, a filter that sweeps, a drive that mixes,
+/// an equalizer with all three bands turned, a compressor and a limiter that the noise reaches.
 fn busy(kind: Kind) -> Option<Box<dyn Effect>> {
     let mut effect = make(kind, RATE).ok()?;
     match kind {
@@ -52,6 +53,13 @@ fn busy(kind: Kind) -> Option<Box<dyn Effect>> {
             effect.set(4, 5.0);
         }
         Kind::Drive => effect.set(3, 0.5),
+        Kind::Equalizer => {
+            effect.set(0, 6.0);
+            effect.set(1, -4.0);
+            effect.set(2, 3.0);
+        }
+        Kind::Compressor => effect.set(0, -30.0),
+        Kind::Limiter => effect.set(0, -18.0),
         _ => {}
     }
     Some(effect)
@@ -89,16 +97,19 @@ impl Rig {
 /// Makes a case ready and plays it for a while. Returns how many units one [`run`] of it does, blocks of 128 frames
 /// or delay boxes, or 0 if there is no such case.
 ///
-/// The cases: 0 an empty rack; 1 to 5 one effect, in the order of `Kind::ALL`; 6 all five; 7 sixteen; 8 all five
-/// with a fade always under way; 9 making a delay box and dropping it; 10 making one and keeping it; 11 making one
-/// in memory that was taken at the start, while others go.
+/// The cases: 0 an empty rack; 1 to 5 one effect, the first five of `Kind::ALL` in its order; 6 those five; 7
+/// sixteen of them; 8 the five with a fade always under way; 9 making a delay box and dropping it; 10 making one and
+/// keeping it; 11 making one in memory that was taken at the start, while others go; 12 to 15 one effect, the
+/// equalizer, the compressor, the limiter and the reverb; 16 all nine.
 #[unsafe(no_mangle)]
 pub extern "C" fn prepare(case: u32) -> u32 {
     let kinds: Vec<Kind> = match case {
         0 | MAKING | KEEPING | RESERVED => Vec::new(),
         1..=5 => vec![Kind::ALL[case as usize - 1]],
-        6 | 8 => Kind::ALL.to_vec(),
-        7 => Kind::ALL.iter().copied().cycle().take(16).collect(),
+        6 | 8 => Kind::ALL[..5].to_vec(),
+        7 => Kind::ALL[..5].iter().copied().cycle().take(16).collect(),
+        12..=15 => vec![Kind::ALL[case as usize - 7]],
+        16 => Kind::ALL.to_vec(),
         _ => return 0,
     };
     let Ok(mut rack) = Rack::new(RATE) else {

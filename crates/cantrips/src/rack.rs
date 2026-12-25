@@ -1,8 +1,9 @@
 //! A rack: up to sixteen effects in a row, with knobs by number, that can be changed while it plays.
 //!
 //! An effect is anything that implements [`Effect`]: it works on two sides in place and has numbered knobs, which its
-//! table of [`Knob`]s describes. Five are ready in a box, from [`make`]: a delay, a chorus, a filter with a sweep, a
-//! drive and a tremolo. Your own go in beside them.
+//! table of [`Knob`]s describes. Nine are ready in a box, from [`make`]: a delay, a chorus, a filter with a sweep, a
+//! drive, a tremolo, an equalizer of three bands, a compressor, a limiter and a reverb. [`Kind`] says what the knobs
+//! of each are. Your own go in beside them.
 //!
 //! ```
 //! use cantrips::rack::{Kind, Rack, make};
@@ -24,7 +25,7 @@
 //! the effect plus that amount of what the effect changed.
 //!
 //! - **Bypass** moves the amount to 0, and back to 1. A bypassed effect is not run, and it is emptied, so no old echo
-//!   comes back with it.
+//!   comes back with it. (One that delays keeps the sound that is on its way through it: see below.)
 //! - **A change of order** is numbered at once and heard 10 ms later. Whatever is moved or removed fades out where it
 //!   is. Then the new order holds, and what was moved or inserted fades in. So `set(at, ..)` right after
 //!   [`move_to`](Rack::move_to) already means the new place.
@@ -42,10 +43,24 @@
 //! the old one fades. When there is no room, `insert` answers at once with an error that gives the effect back. It
 //! never waits.
 //!
+//! # How late the sound is
+//!
+//! [`Rack::latency`] says by how many frames the rack delays the sound: the sum over its effects. Of the nine only the
+//! limiter delays, by the 5 ms it looks ahead (the drive is half a sample late and says 0). The figure changes only
+//! when an effect that delays is put in or taken out. **Bypass keeps the time:** an effect that delays lets the sound
+//! through as late while it is switched off, and while it fades the sound before it is made as late as its own, so the
+//! two are mixed in step. When it is switched on again it first runs unheard for as long as it delays, and then fades
+//! in. An effect of your own that delays has to implement [`Effect::delay`] for this.
+//!
 //! # What is not done
 //!
-//! - An effect that delays its sound ([`Effect::latency`]) is not made up for while its place fades: the sound before
-//!   it and the sound after it are mixed as they are. Of the five only the drive delays, by half a sample.
+//! - **Putting an effect that delays into a rack that plays, or taking it out, moves the sound in time on one frame.**
+//!   When the limiter comes in, 5 ms of silence come before the sound goes on, 5 ms late. When it goes, 5 ms of the
+//!   sound are skipped. Both can click. Change such a chain while nothing plays, or use bypass.
+//! - **A new order while it plays** does not make up for a delay either: an effect that delays, moved to another
+//!   place, gives out there the 5 ms it took in at its old place.
+//! - **An effect of your own that says it delays and does not implement [`Effect::delay`]** is early by that much
+//!   while it is switched off, and its fade mixes two sounds that are out of step.
 //! - Tempo is not known here. Whoever holds the song turns a note value into milliseconds or Hz and sets the knob.
 
 mod effects;
@@ -151,9 +166,23 @@ pub trait Effect: Send {
     /// Forgets the sound that is still in it. The knobs stay.
     fn reset(&mut self);
 
-    /// By how many frames it delays the sound. Most effects do not.
+    /// By how many frames it delays the sound. Most effects do not. The rack reads it once, when the effect is
+    /// put in.
     fn latency(&self) -> usize {
         0
+    }
+
+    /// Makes the sound as late as [`process`](Self::process) makes it, and changes nothing else. An effect whose
+    /// [`latency`](Self::latency) is not 0 has to do this, with memory of its own for that many frames; the
+    /// others leave it as it is here, where it does nothing.
+    ///
+    /// The rack calls it with the sound that came in: alone while the effect is switched off, so that the time
+    /// stays, and right after `process`, for the same frames, while the effect is on, so that a fade mixes two
+    /// sounds that are in step. An effect that is switched off is not emptied by the rack as the others are,
+    /// because this memory is in use. It can tell that it was passed over from a call of `delay` without one of
+    /// `process` before it.
+    fn delay(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let _ = (left, right);
     }
 }
 
@@ -202,12 +231,29 @@ struct Slot {
     now: f32,
     bypassed: bool,
     state: State,
+    /// By how many frames the effect delays the sound, as it said when it was put in.
+    late: usize,
+    /// Frames for which the effect still runs unheard before it fades in: as many as it delays, so that what it
+    /// holds when its fade begins is of now.
+    warm: usize,
 }
 
 impl Slot {
     /// Where its amount belongs when nothing moves it.
     fn wanted(&self) -> f32 {
         if self.bypassed { 0.0 } else { 1.0 }
+    }
+
+    /// Its amount begins to move to where it belongs. An effect that delays and is not heard now runs unheard
+    /// first, for as long as it delays.
+    fn turn(&mut self) {
+        let silent = self.now == 0.0 && !self.amount.is_moving();
+        if self.late > 0 && silent && !self.bypassed {
+            self.warm = self.late;
+        } else {
+            self.warm = 0;
+            self.amount.set(self.wanted());
+        }
     }
 }
 
@@ -304,12 +350,15 @@ impl Rack {
             return Err(effect);
         };
         let at = at.min(self.asked_len);
+        let late = effect.latency();
         self.slots[free] = Some(Slot {
             effect,
             amount: resting(self.sample_rate, 0.0),
             now: 0.0,
             bypassed: false,
             state: State::Coming,
+            late,
+            warm: 0,
         });
         self.asked.copy_within(at..self.asked_len, at + 1);
         self.asked[at] = free;
@@ -333,6 +382,7 @@ impl Rack {
                 slot.state = State::Gone;
             } else {
                 slot.state = State::Leaving;
+                slot.warm = 0;
                 slot.amount.set(0.0);
             }
         }
@@ -368,6 +418,7 @@ impl Rack {
             && slot.state == State::Staying
         {
             slot.state = State::Moving;
+            slot.warm = 0;
             slot.amount.set(0.0);
         }
         self.changed();
@@ -384,7 +435,7 @@ impl Rack {
         slot.bypassed = bypass;
         if slot.state == State::Staying {
             if started {
-                slot.amount.set(slot.wanted());
+                slot.turn();
             } else {
                 slot.amount = resting(sample_rate, slot.wanted());
                 slot.now = slot.wanted();
@@ -425,13 +476,14 @@ impl Rack {
         (knob < slot.effect.knobs().len()).then(|| slot.effect.get(knob))
     }
 
-    /// By how many frames the rack delays the sound: the sum over its effects that are not switched off.
+    /// By how many frames the rack delays the sound: the sum over its effects, also those that are switched off.
+    /// So it changes only when an effect is put in or taken out, and bypass keeps the time: an effect that delays
+    /// lets the sound through as late while it is off ([`Effect::delay`]).
     #[must_use]
     pub fn latency(&self) -> usize {
         let live = self.asked[..self.asked_len].iter();
         live.filter_map(|index| self.slots[*index].as_ref())
-            .filter(|slot| !slot.bypassed)
-            .map(|slot| slot.effect.latency())
+            .map(|slot| slot.late)
             .sum()
     }
 
@@ -508,16 +560,23 @@ impl Rack {
     fn settle(&mut self) {
         for slot in self.slots.iter_mut().flatten() {
             match slot.state {
-                State::Leaving => slot.state = State::Gone,
+                State::Leaving => {
+                    slot.state = State::Gone;
+                    if slot.late > 0 {
+                        // The others were emptied when their fade ended. This one held the sound on its way.
+                        slot.effect.reset();
+                    }
+                }
                 State::Moving | State::Coming => {
                     slot.state = State::Staying;
-                    slot.amount.set(slot.wanted());
+                    slot.turn();
                 }
                 State::Staying | State::Gone => {}
             }
             if !self.started && slot.state == State::Staying {
                 slot.amount = resting(self.sample_rate, slot.wanted());
                 slot.now = slot.wanted();
+                slot.warm = 0;
             }
         }
         self.heard[..self.asked_len].copy_from_slice(&self.asked[..self.asked_len]);
@@ -548,8 +607,32 @@ impl Rack {
             let Some(slot) = &mut slots[*index] else {
                 continue;
             };
+            let (mut left, mut right) = (&mut left[..], &mut right[..]);
+            if slot.warm > 0 {
+                // It hears the sound before it is heard itself. What it makes of it is thrown away.
+                let run = slot.warm.min(frames);
+                let (now_left, rest_left) = std::mem::take(&mut left).split_at_mut(run);
+                let (now_right, rest_right) = std::mem::take(&mut right).split_at_mut(run);
+                let (unheard_left, unheard_right) = (&mut dry_left[..run], &mut dry_right[..run]);
+                unheard_left.copy_from_slice(now_left);
+                unheard_right.copy_from_slice(now_right);
+                slot.effect.process(unheard_left, unheard_right);
+                slot.effect.delay(now_left, now_right);
+                slot.warm -= run;
+                if slot.warm == 0 {
+                    slot.amount.set(slot.wanted());
+                }
+                (left, right) = (rest_left, rest_right);
+            }
+            let frames = left.len();
+            if frames == 0 {
+                continue;
+            }
             let moving = slot.amount.is_moving();
             if slot.now == 0.0 && !moving {
+                if slot.late > 0 {
+                    slot.effect.delay(left, right);
+                }
                 continue;
             }
             // The amount at each frame, and for how many frames the effect is heard at all: it runs for those and
@@ -566,11 +649,19 @@ impl Rack {
                     }
                 }
             }
-            let (left, right) = (&mut left[..run], &mut right[..run]);
+            let (left, after_left) = left.split_at_mut(run);
+            let (right, after_right) = right.split_at_mut(run);
             let (dry_left, dry_right) = (&mut dry_left[..run], &mut dry_right[..run]);
             dry_left.copy_from_slice(left);
             dry_right.copy_from_slice(right);
             slot.effect.process(left, right);
+            if slot.late > 0 {
+                // The sound that came in, as late as the effect's own: for the fade, and for when it is switched off.
+                slot.effect.delay(dry_left, dry_right);
+                if !after_left.is_empty() {
+                    slot.effect.delay(after_left, after_right);
+                }
+            }
             if left.iter().chain(right.iter()).any(|x| !x.is_finite()) {
                 left.copy_from_slice(dry_left);
                 right.copy_from_slice(dry_right);
@@ -588,8 +679,9 @@ impl Rack {
                     }
                 }
             }
-            if slot.now == 0.0 && !slot.amount.is_moving() {
-                // Switched off or on its way out: no old sound waits in it.
+            if slot.now == 0.0 && !slot.amount.is_moving() && slot.late == 0 {
+                // Switched off or on its way out: no old sound waits in it. One that delays holds the sound that
+                // is on its way and is left as it is.
                 slot.effect.reset();
             }
         }
@@ -612,8 +704,10 @@ mod tests {
     enum What {
         /// Multiplies by its knob.
         Times,
-        /// Adds its knob, and says that it delays by three frames.
+        /// Adds its knob.
         Plus,
+        /// Delays by three frames and then multiplies by its knob.
+        Late,
         /// Gives no number while its knob is above 0.
         Bad,
     }
@@ -629,6 +723,22 @@ mod tests {
         what: What,
         value: f32,
         seen: Arc<Seen>,
+        /// For the one that delays: the last three frames of each side, for `process` and for `delay`, and where
+        /// the oldest of them is.
+        held: [[[f32; 3]; 2]; 2],
+        oldest: [usize; 2],
+    }
+
+    impl Probe {
+        /// Makes the sound three frames late with memory `which`.
+        fn late(&mut self, which: usize, left: &mut [f32], right: &mut [f32]) {
+            let (held, oldest) = (&mut self.held[which], &mut self.oldest[which]);
+            for (left, right) in left.iter_mut().zip(right.iter_mut()) {
+                std::mem::swap(left, &mut held[0][*oldest]);
+                std::mem::swap(right, &mut held[1][*oldest]);
+                *oldest = (*oldest + 1) % 3;
+            }
+        }
     }
 
     impl Effect for Probe {
@@ -648,9 +758,12 @@ mod tests {
 
         fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
             self.seen.frames.fetch_add(left.len(), Ordering::Relaxed);
+            if self.what == What::Late {
+                self.late(0, left, right);
+            }
             for sample in left.iter_mut().chain(right.iter_mut()) {
                 *sample = match self.what {
-                    What::Times => *sample * self.value,
+                    What::Times | What::Late => *sample * self.value,
                     What::Plus => *sample + self.value,
                     What::Bad if self.value > 0.0 => f32::NAN,
                     What::Bad => *sample,
@@ -660,10 +773,17 @@ mod tests {
 
         fn reset(&mut self) {
             self.seen.resets.fetch_add(1, Ordering::Relaxed);
+            self.held = [[[0.0; 3]; 2]; 2];
         }
 
         fn latency(&self) -> usize {
-            if self.what == What::Plus { 3 } else { 0 }
+            if self.what == What::Late { 3 } else { 0 }
+        }
+
+        fn delay(&mut self, left: &mut [f32], right: &mut [f32]) {
+            if self.what == What::Late {
+                self.late(1, left, right);
+            }
         }
     }
 
@@ -673,6 +793,8 @@ mod tests {
             what,
             value,
             seen: Arc::clone(&seen),
+            held: [[[0.0; 3]; 2]; 2],
+            oldest: [0; 2],
         };
         (Box::new(probe), seen)
     }
@@ -987,7 +1109,7 @@ mod tests {
     fn what_cannot_be_is_refused() {
         for rate in [0, 7_999, 192_001, u32::MAX] {
             assert_eq!(Rack::new(rate).err(), Some(RackError::SampleRate(rate)));
-            for kind in Kind::ALL {
+            for &kind in Kind::ALL {
                 assert_eq!(make(kind, rate).err(), Some(RackError::SampleRate(rate)));
             }
         }
@@ -1006,24 +1128,137 @@ mod tests {
         );
     }
 
+    fn late(value: f32) -> Box<dyn Effect> {
+        probe(What::Late, value).0
+    }
+
     #[test]
-    fn its_delay_is_the_sum_of_what_is_switched_on() {
-        let mut rack = rack(vec![plus(0.0), times(1.0), plus(0.0)]);
+    fn its_delay_is_the_sum_over_its_effects_also_those_switched_off() {
+        let mut rack = rack(vec![late(1.0), times(1.0), late(1.0)]);
         assert_eq!(rack.latency(), 6);
         rack.set_bypass(2, true);
-        assert_eq!(rack.latency(), 3);
+        assert_eq!(rack.latency(), 6, "bypass keeps the time");
         rack.remove(0);
+        assert_eq!(rack.latency(), 3);
+        rack.remove(1);
         assert_eq!(rack.latency(), 0);
+    }
+
+    /// A sound that rises by one with every frame, played through `rack` from frame `from` on, in blocks of `block`.
+    fn rising(rack: &mut Rack, from: usize, frames: usize, block: usize) -> Vec<f32> {
+        let mut left: Vec<f32> = (from..from + frames).map(|n| 1.0 + n as f32).collect();
+        let mut right = left.clone();
+        for (l, r) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
+            rack.process(l, r).unwrap();
+        }
+        assert_eq!(left, right);
+        left
+    }
+
+    /// What `rising` held three frames before frame `n`.
+    fn before(n: usize) -> f32 {
+        if n < 3 { 0.0 } else { (n - 2) as f32 }
+    }
+
+    #[test]
+    fn an_effect_that_delays_keeps_the_time_while_it_fades_and_while_it_is_off() {
+        // It doubles the sound, three frames late. Off at frame 1,000 and on again at 2,500.
+        let (off, on) = (1_000, 2_500);
+        let whole = |block: usize| {
+            let mut rack = rack(vec![late(2.0)]);
+            let mut heard = rising(&mut rack, 0, off, block);
+            assert!(rack.set_bypass(0, true));
+            heard.extend(rising(&mut rack, off, on - off, block));
+            assert!(rack.set_bypass(0, false));
+            heard.extend(rising(&mut rack, on, 1_500, block));
+            heard
+        };
+        let heard = whole(100);
+        // How much of the doubling is heard: 2 with the effect, 1 with the sound that came in, both three frames late.
+        let part: Vec<f32> = (3..heard.len()).map(|n| heard[n] / before(n)).collect();
+        let part = |n: usize| part[n - 3];
+        assert_eq!(heard[..3], [0.0; 3]);
+        assert!((3..off).all(|n| heard[n] == 2.0 * before(n)));
+        // The fade out: the two sounds are in step, so their mix lies between them and falls from frame to frame.
+        assert!(
+            (off..off + FADE).all(|n| (1.0..=2.0).contains(&part(n)) && part(n) <= part(n - 1))
+        );
+        assert!(part(off) < 2.0 && part(off + FADE - 2) > 1.0);
+        // Off: the sound that came in, as late as with the effect.
+        assert!((off + FADE - 1..on + 3).all(|n| heard[n] == before(n)));
+        // On again: it runs unheard for its three frames, and then fades in.
+        let on = on + 3;
+        assert!((on..on + FADE).all(|n| (1.0..=2.0).contains(&part(n)) && part(n) >= part(n - 1)));
+        assert!(part(on) > 1.0 && part(on + FADE - 2) < 2.0);
+        assert!((on + FADE - 1..heard.len()).all(|n| heard[n] == 2.0 * before(n)));
+        for block in [1, 7, 64, 333] {
+            assert!(bits(&whole(block)) == bits(&heard), "blocks of {block}");
+        }
+    }
+
+    #[test]
+    fn an_effect_that_delays_is_emptied_when_it_has_left_and_the_sound_is_on_time_again() {
+        let (effect, seen) = probe(What::Late, 2.0);
+        let mut rack = rack(vec![effect]);
+        rising(&mut rack, 0, 100, 100);
+        assert!(rack.remove(0));
+        assert_eq!(rack.latency(), 0);
+        let heard = rising(&mut rack, 100, FADE + 50, 100);
+        // It fades out three frames late, and from the frame after its fade the sound is as it came.
+        assert_eq!(heard[FADE - 1], before(100 + FADE - 1));
+        assert!((FADE..FADE + 50).all(|n| heard[n] == (1 + 100 + n) as f32));
+        assert_eq!(seen.resets.load(Ordering::Relaxed), 1);
+        let mut back = rack.take_removed().unwrap();
+        let (mut left, mut right) = ([0.0_f32; 3], [0.0_f32; 3]);
+        back.delay(&mut left, &mut right);
+        assert_eq!(
+            (left, right),
+            ([0.0; 3], [0.0; 3]),
+            "nothing of the old sound is in it"
+        );
+    }
+
+    #[test]
+    fn an_effect_that_delays_runs_unheard_for_that_long_before_it_fades_in() {
+        let (effect, seen) = probe(What::Late, 2.0);
+        let mut rack = rack(vec![effect]);
+        assert!(rack.set_bypass(0, true));
+        let heard = rising(&mut rack, 0, 500, 100);
+        assert!((0..500).all(|n| heard[n] == before(n)), "off, and as late");
+        assert_eq!(seen.frames.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            seen.resets.load(Ordering::Relaxed),
+            0,
+            "what it holds is the sound on its way"
+        );
+        assert!(rack.set_bypass(0, false));
+        let heard = rising(&mut rack, 500, 3, 100);
+        assert_eq!(heard, [before(500), before(501), before(502)]);
+        assert_eq!(seen.frames.load(Ordering::Relaxed), 3);
+        let heard = rising(&mut rack, 503, 2, 100);
+        assert!(
+            heard[0] > before(503) && heard[1] > before(504),
+            "it fades in"
+        );
+        // Switched off and on while it is heard: it goes on as it is, with no second run-in.
+        assert!(rack.set_bypass(0, true) && rack.set_bypass(0, false));
+        assert!(rising(&mut rack, 505, 1, 100)[0] > before(505));
     }
 
     #[test]
     fn each_ready_effect_has_its_knobs_where_its_table_says() {
         for rate in [44_100, 48_000] {
-            for kind in Kind::ALL {
+            for &kind in Kind::ALL {
                 let mut effect = make(kind, rate).ok().unwrap();
                 let knobs = effect.knobs();
                 assert_eq!(knobs, kind.knobs(), "{}", kind.name());
-                assert_eq!(effect.latency(), 0);
+                // The limiter looks 5 ms ahead.
+                let late = match (kind, rate) {
+                    (Kind::Limiter, 48_000) => 240,
+                    (Kind::Limiter, _) => 221,
+                    _ => 0,
+                };
+                assert_eq!(effect.latency(), late, "{}", kind.name());
                 for (number, knob) in knobs.iter().enumerate() {
                     assert_eq!(
                         effect.get(number),
@@ -1054,7 +1289,11 @@ mod tests {
                 effect.set(knobs.len(), 1.0);
                 assert_eq!(effect.get(knobs.len()), 0.0);
 
-                // It does something to noise, and gives numbers whatever comes in.
+                // It does something to noise, and gives numbers whatever comes in. The equalizer changes nothing
+                // where its knobs start.
+                if kind == Kind::Equalizer {
+                    effect.set(0, 6.0);
+                }
                 let (mut left, mut right) = (noises(1, 5_000), noises(2, 5_000));
                 right[7] = f32::NAN;
                 left[9] = f32::INFINITY;
@@ -1296,10 +1535,13 @@ mod tests {
         assert_eq!(bits(&right), bits(&wanted_right));
     }
 
-    /// A piece with the five effects in which everything is changed on a set frame, played in blocks of `block`.
+    /// A piece with every ready effect in which everything is changed on a set frame, played in blocks of `block`.
     fn piece(block: usize) -> Vec<u32> {
-        let effects = Kind::ALL.map(|kind| make(kind, 48_000).ok().unwrap());
-        let mut rack = rack(effects.into());
+        let effects = Kind::ALL
+            .iter()
+            .map(|kind| make(*kind, 48_000).ok().unwrap());
+        let mut rack = rack(effects.collect());
+        assert_eq!(Kind::ALL[7], Kind::Limiter);
         let (mut left, mut right) = (noises(5, 6_000), noises(6, 6_000));
         let mut at = 0;
         let mut play = |rack: &mut Rack, frames: usize| {
@@ -1312,6 +1554,8 @@ mod tests {
         play(&mut rack, 1_000);
         // The delay's time, the filter's sweep, the drive's mix.
         assert!(rack.set(0, 0, 20.0) && rack.set(2, 3, 2.0) && rack.set(3, 3, 0.5));
+        // The limiter, which delays, is switched off, and the equalizer and the reverb are turned.
+        assert!(rack.set_bypass(7, true) && rack.set(5, 1, 9.0) && rack.set(8, 1, 0.4));
         play(&mut rack, 700);
         assert!(rack.move_to(0, 3));
         play(&mut rack, 300);
@@ -1322,6 +1566,7 @@ mod tests {
             rack.insert(0, make(Kind::Tremolo, 48_000).ok().unwrap())
                 .is_ok()
         );
+        assert!(rack.set_bypass(7, false) && rack.set(7, 0, -9.0));
         play(&mut rack, 1_500);
         assert!(rack.set_bypass(2, false) && rack.set(1, 0, 3.0));
         play(&mut rack, 1_600);

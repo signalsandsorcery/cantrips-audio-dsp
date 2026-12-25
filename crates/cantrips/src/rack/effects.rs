@@ -1,15 +1,20 @@
-//! The five effects that are ready for a rack: each of Cantrips' own, with its settings as numbered knobs.
+//! The effects that are ready for a rack: each of Cantrips' own, with its settings as numbered knobs.
 
 use core::f32::consts::LN_2;
 
 use super::{CHUNK, Effect, Knob, RackError, resting};
+use crate::biquad::{BiquadConfig, BiquadMode};
 use crate::chorus::{Chorus, ChorusConfig};
+use crate::compressor::{Compressor, CompressorConfig};
 use crate::delay::{DelayConfig, StereoDelay};
 use crate::drive::{Drive, DriveConfig};
+use crate::eq::Equalizer;
 use crate::filter::Filter;
 use crate::gain::Glide;
 use crate::lfo::{Lfo, LfoShape};
+use crate::limiter::{Limiter, LimiterConfig};
 use crate::math::{exp2f, lnf};
+use crate::reverb::{Reverb, ReverbConfig};
 use crate::tremolo::{Tremolo, TremoloConfig};
 
 /// The effects that [`make`] has ready.
@@ -32,16 +37,41 @@ pub enum Kind {
     Drive,
     /// A tremolo. Knobs: Rate (Hz), Depth, Shape (0 sine, 1 triangle, 2 square), Pan. See [`Tremolo`].
     Tremolo,
+    /// Three bands of tone: a low shelf, a bell and a high shelf. Knobs: Low, Mid, High (each -24 to 24 dB, 0 at
+    /// first: nothing is changed), then Low frequency (120 Hz), Mid frequency (1,000 Hz), Mid Q (0.1 to 20, 1 at
+    /// first: how narrow the bell is) and High frequency (6,000 Hz). See [`Equalizer`].
+    Equalizer,
+    /// A compressor. Knobs: Threshold (-60 to 0 dB), Ratio (1 to 20), Attack (0 to 200 ms), Release (10 to
+    /// 1,000 ms), Knee (0 to 24 dB, 12 at first), Gain (-24 to 24 dB, 0 at first). See [`Compressor`].
+    ///
+    /// The knee is counted as its whole width, with the threshold in its middle: at 12 dB the compressor begins
+    /// to take hold 6 dB under the threshold and has its full ratio from 6 dB over it. A knee that is counted
+    /// from the threshold upwards, as some count it, is another thing; a value above 24 is held at 24.
+    ///
+    /// It adds no gain of its own to make up for what it takes: a sound that stays under the knee comes out as it
+    /// went in. An attack under 0.05 ms acts as 0.05 ms.
+    Compressor,
+    /// A limiter: no sample comes out above its ceiling. Knobs: Ceiling (-24 to 0 dB), Release (10 to 1,000 ms).
+    /// It looks 5 ms ahead, so it delays the sound by that much ([`Effect::latency`]), also while it is switched
+    /// off. A sound that stays under the ceiling comes out as it went in, 5 ms later. See [`Limiter`].
+    Limiter,
+    /// A room. Knobs: Mix (0 the sound alone, 1 the room alone), Decay (0.1 to 8 s: how long low tones take to
+    /// fall by 60 dB). See [`Reverb`].
+    Reverb,
 }
 
 impl Kind {
-    /// All of them.
-    pub const ALL: [Self; 5] = [
+    /// All of them. More may come: do not count on its length.
+    pub const ALL: &'static [Self] = &[
         Self::Delay,
         Self::Chorus,
         Self::Filter,
         Self::Drive,
         Self::Tremolo,
+        Self::Equalizer,
+        Self::Compressor,
+        Self::Limiter,
+        Self::Reverb,
     ];
 
     /// Its name for people.
@@ -53,6 +83,10 @@ impl Kind {
             Self::Filter => "Filter",
             Self::Drive => "Drive",
             Self::Tremolo => "Tremolo",
+            Self::Equalizer => "Equalizer",
+            Self::Compressor => "Compressor",
+            Self::Limiter => "Limiter",
+            Self::Reverb => "Reverb",
         }
     }
 
@@ -65,6 +99,10 @@ impl Kind {
             Self::Filter => &FILTER,
             Self::Drive => &DRIVE,
             Self::Tremolo => &TREMOLO,
+            Self::Equalizer => &EQUALIZER,
+            Self::Compressor => &COMPRESSOR,
+            Self::Limiter => &LIMITER,
+            Self::Reverb => &REVERB,
         }
     }
 }
@@ -90,6 +128,10 @@ pub fn make(kind: Kind, sample_rate: u32) -> Result<Box<dyn Effect>, RackError> 
         Kind::Tremolo => {
             Box::new(Tremolo::new(sample_rate, TremoloConfig::DEFAULT).map_err(|_| refused)?)
         }
+        Kind::Equalizer => Box::new(Bands::new(sample_rate).ok_or(refused)?),
+        Kind::Compressor => Box::new(Pressed::new(sample_rate).ok_or(refused)?),
+        Kind::Limiter => Box::new(Limited::new(sample_rate).ok_or(refused)?),
+        Kind::Reverb => Box::new(Room::new(sample_rate).ok_or(refused)?),
     };
     Ok(effect)
 }
@@ -514,5 +556,326 @@ impl Effect for Sweep {
         self.glides = self.now.map(|value| resting(self.sample_rate, value));
         self.gliding = true;
         self.started = false;
+    }
+}
+
+// --------------------------------------------------------------- equalizer
+
+static EQUALIZER: [Knob; 7] = [
+    Knob::new("Low", "dB", -24.0, 24.0, 0.0),
+    Knob::new("Mid", "dB", -24.0, 24.0, 0.0),
+    Knob::new("High", "dB", -24.0, 24.0, 0.0),
+    Knob::new("Low frequency", "Hz", 20.0, 20_000.0, 120.0),
+    Knob::new("Mid frequency", "Hz", 20.0, 20_000.0, 1_000.0),
+    Knob::new("Mid Q", "", 0.1, 20.0, 1.0),
+    Knob::new("High frequency", "Hz", 20.0, 20_000.0, 6_000.0),
+];
+
+/// Which band each knob of the equalizer belongs to.
+const BAND_OF: [usize; 7] = [0, 1, 2, 0, 1, 1, 2];
+
+/// An [`Equalizer`] of three bands on both sides: a low shelf, a bell and a high shelf. A knob reaches a new value in
+/// 20 ms. A frequency above what the sample rate can hold is brought down to 0.49 times the rate.
+struct Bands {
+    eq: Equalizer,
+    values: [f32; 7],
+}
+
+impl Bands {
+    fn new(sample_rate: u32) -> Option<Self> {
+        let values = starts(&EQUALIZER);
+        let bands = [0, 1, 2].map(|band| Self::band(&values, band));
+        let eq = Equalizer::new(sample_rate, 2, &bands).ok()?;
+        Some(Self { eq, values })
+    }
+
+    fn band(values: &[f32; 7], band: usize) -> BiquadConfig {
+        let [low, mid, high, low_hz, mid_hz, mid_q, high_hz] = values.map(f64::from);
+        // A shelf with this Q has half its gain, in dB, at its frequency, and no bump beside it.
+        let shelf = core::f64::consts::FRAC_1_SQRT_2;
+        let (mode, freq_hz, q) = match band {
+            0 => (BiquadMode::LowShelf { gain_db: low }, low_hz, shelf),
+            1 => (BiquadMode::Peak { gain_db: mid }, mid_hz, mid_q),
+            _ => (BiquadMode::HighShelf { gain_db: high }, high_hz, shelf),
+        };
+        BiquadConfig { mode, freq_hz, q }
+    }
+}
+
+impl Effect for Bands {
+    fn knobs(&self) -> &'static [Knob] {
+        &EQUALIZER
+    }
+
+    fn set(&mut self, knob: usize, value: f32) {
+        if take(&EQUALIZER, &mut self.values, knob, value) {
+            let band = BAND_OF[knob];
+            // The band is there and keeps its kind.
+            let _ = self.eq.set_band(band, Self::band(&self.values, band));
+        }
+    }
+
+    fn get(&self, knob: usize) -> f32 {
+        self.values.get(knob).copied().unwrap_or(0.0)
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        // The rack gives two sides of one length.
+        let _ = self.eq.process(&mut [left, right]);
+    }
+
+    fn reset(&mut self) {
+        self.eq.reset();
+    }
+}
+
+// -------------------------------------------------------------- compressor
+
+static COMPRESSOR: [Knob; 6] = [
+    Knob::new("Threshold", "dB", -60.0, 0.0, -18.0),
+    Knob::new("Ratio", "", 1.0, 20.0, 4.0),
+    Knob::new("Attack", "ms", 0.0, 200.0, 10.0),
+    Knob::new("Release", "ms", 10.0, 1_000.0, 120.0),
+    Knob::new("Knee", "dB", 0.0, 24.0, 12.0),
+    Knob::new("Gain", "dB", -24.0, 24.0, 0.0),
+];
+
+/// A [`Compressor`] for both sides, which are turned down together. Everything it has beyond its six knobs stays
+/// where the compressor starts: a hold of 10 ms, the whole sound compressed, its first curve and detector.
+struct Pressed {
+    compressor: Compressor,
+    values: [f32; 6],
+}
+
+impl Pressed {
+    fn new(sample_rate: u32) -> Option<Self> {
+        let values = starts(&COMPRESSOR);
+        let compressor = Compressor::new(sample_rate, 2, Self::config(&values)).ok()?;
+        Some(Self { compressor, values })
+    }
+
+    fn config(values: &[f32; 6]) -> CompressorConfig {
+        let [
+            threshold_db,
+            ratio,
+            attack_ms,
+            release_ms,
+            knee_db,
+            output_gain_db,
+        ] = *values;
+        CompressorConfig {
+            threshold_db,
+            ratio,
+            attack_ms,
+            release_ms,
+            knee_db,
+            output_gain_db,
+            ..CompressorConfig::new()
+        }
+    }
+}
+
+impl Effect for Pressed {
+    fn knobs(&self) -> &'static [Knob] {
+        &COMPRESSOR
+    }
+
+    fn set(&mut self, knob: usize, value: f32) {
+        if !take(&COMPRESSOR, &mut self.values, knob, value) {
+            return;
+        }
+        let value = self.values[knob];
+        match knob {
+            0 => self.compressor.set_threshold_db(value),
+            1 => self.compressor.set_ratio(value),
+            2 => self.compressor.set_attack_ms(value),
+            3 => self.compressor.set_release_ms(value),
+            4 => self.compressor.set_knee_db(value),
+            _ => self.compressor.set_output_gain_db(value),
+        }
+    }
+
+    fn get(&self, knob: usize) -> f32 {
+        self.values.get(knob).copied().unwrap_or(0.0)
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        // The rack gives two sides of one length.
+        let _ = self.compressor.process(&mut [left, right]);
+    }
+
+    fn reset(&mut self) {
+        self.compressor.reset();
+    }
+}
+
+// ----------------------------------------------------------------- limiter
+
+static LIMITER: [Knob; 2] = [
+    Knob::new("Ceiling", "dB", -24.0, 0.0, -1.0),
+    Knob::new("Release", "ms", 10.0, 1_000.0, 60.0),
+];
+
+/// How far the limiter of the rack looks ahead, in milliseconds: the time its gain has to come down before a peak.
+/// The number is this crate's own choice and was not judged by ear.
+const LOOK_AHEAD_MS: f32 = 5.0;
+
+/// A [`Limiter`] for both sides that looks ahead, with the sound that came in kept beside it, as late as its own:
+/// that is what the rack mixes with while the limiter fades, and lets through while it is switched off.
+struct Limited {
+    limiter: Limiter,
+    /// The last frames that came in, as many as the limiter delays, for each side, and where the oldest is.
+    late: [Vec<f32>; 2],
+    oldest: usize,
+    values: [f32; 2],
+    /// A frame was processed since the start or the last reset: until then the ceiling holds at once.
+    started: bool,
+    /// `process` was called since the last `delay`.
+    fed: bool,
+    /// It was passed over: before it runs again it is emptied, so that it starts from the sound of then.
+    idle: bool,
+}
+
+impl Limited {
+    fn new(sample_rate: u32) -> Option<Self> {
+        let values = starts(&LIMITER);
+        let config = LimiterConfig {
+            ceiling_db: values[0],
+            release_ms: values[1],
+            look_ahead_ms: LOOK_AHEAD_MS,
+            ..LimiterConfig::SAFETY
+        };
+        let limiter = Limiter::new(sample_rate, 2, config).ok()?;
+        let frames = limiter.latency_frames();
+        Some(Self {
+            limiter,
+            late: [vec![0.0; frames], vec![0.0; frames]],
+            oldest: 0,
+            values,
+            started: false,
+            fed: false,
+            idle: false,
+        })
+    }
+}
+
+impl Effect for Limited {
+    fn knobs(&self) -> &'static [Knob] {
+        &LIMITER
+    }
+
+    fn set(&mut self, knob: usize, value: f32) {
+        if !take(&LIMITER, &mut self.values, knob, value) {
+            return;
+        }
+        if knob == 0 {
+            self.limiter.set_ceiling_db(self.values[0]);
+            if !self.started {
+                // The limiter moves to a new ceiling in 20 ms. A reset ends that move.
+                self.limiter.reset();
+            }
+        } else {
+            self.limiter.set_release_ms(self.values[1]);
+        }
+    }
+
+    fn get(&self, knob: usize) -> f32 {
+        self.values.get(knob).copied().unwrap_or(0.0)
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.idle {
+            self.limiter.reset();
+            self.idle = false;
+        }
+        self.fed = true;
+        self.started = true;
+        // The rack gives two sides of one length.
+        let _ = self.limiter.process(&mut [left, right]);
+    }
+
+    fn reset(&mut self) {
+        self.limiter.reset();
+        for side in &mut self.late {
+            side.fill(0.0);
+        }
+        self.oldest = 0;
+        self.started = false;
+        self.fed = false;
+        self.idle = false;
+    }
+
+    fn latency(&self) -> usize {
+        self.limiter.latency_frames()
+    }
+
+    fn delay(&mut self, left: &mut [f32], right: &mut [f32]) {
+        // Without `process` before it: the limiter is switched off.
+        self.idle |= !self.fed;
+        self.fed = false;
+        let Self { late, oldest, .. } = self;
+        let [late_left, late_right] = late;
+        for (left, right) in left.iter_mut().zip(right.iter_mut()) {
+            core::mem::swap(left, &mut late_left[*oldest]);
+            core::mem::swap(right, &mut late_right[*oldest]);
+            *oldest += 1;
+            if *oldest == late_left.len() {
+                *oldest = 0;
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ reverb
+
+static REVERB: [Knob; 2] = [
+    Knob::new("Mix", "", 0.0, 1.0, 0.15),
+    Knob::new("Decay", "s", 0.1, 8.0, 1.4),
+];
+
+/// A [`Reverb`] with its decay in seconds. Its damping and the time before it answers stay where the reverb starts.
+struct Room {
+    reverb: Reverb,
+    values: [f32; 2],
+}
+
+impl Room {
+    fn new(sample_rate: u32) -> Option<Self> {
+        let values = starts(&REVERB);
+        let reverb = Reverb::new(sample_rate, Self::config(&values)).ok()?;
+        Some(Self { reverb, values })
+    }
+
+    fn config(values: &[f32; 2]) -> ReverbConfig {
+        ReverbConfig {
+            decay_ms: values[1] * 1_000.0,
+            mix: values[0],
+            ..ReverbConfig::DEFAULT
+        }
+    }
+}
+
+impl Effect for Room {
+    fn knobs(&self) -> &'static [Knob] {
+        &REVERB
+    }
+
+    fn set(&mut self, knob: usize, value: f32) {
+        if take(&REVERB, &mut self.values, knob, value) {
+            self.reverb.set_config(Self::config(&self.values));
+        }
+    }
+
+    fn get(&self, knob: usize) -> f32 {
+        self.values.get(knob).copied().unwrap_or(0.0)
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        // The rack gives two sides of one length.
+        let _ = self.reverb.process(left, right);
+    }
+
+    fn reset(&mut self) {
+        self.reverb.reset();
     }
 }

@@ -31,7 +31,7 @@ static ALLOCATOR: Counting = Counting;
 #[test]
 fn audio_thread_calls_do_not_allocate() {
     let mut rack = Rack::new(48_000).expect("valid");
-    for kind in Kind::ALL {
+    for &kind in Kind::ALL {
         assert!(
             rack.insert(usize::MAX, make(kind, 48_000).expect("valid"))
                 .is_ok()
@@ -39,25 +39,27 @@ fn audio_thread_calls_do_not_allocate() {
     }
     // Made before, as an app makes them where memory may be asked for. What is taken out comes back here.
     let mut spare: Vec<Box<dyn Effect>> = Vec::with_capacity(16);
-    for kind in Kind::ALL {
+    for &kind in Kind::ALL {
         spare.push(make(kind, 48_000).expect("valid"));
     }
     let (mut left, mut right) = (vec![0.25; 256], vec![0.5; 256]);
+    // Every kind is in the rack, and its place takes its turn below.
+    let kinds = Kind::ALL.len();
 
     let before = CALLS.with(Cell::get);
     for n in 0..200 {
-        let knobs = rack.knobs(n % 5).map_or(0, <[_]>::len);
+        let knobs = rack.knobs(n % kinds).map_or(0, <[_]>::len);
         for knob in 0..knobs {
-            rack.set(n % 5, knob, n as f32 * 0.37);
+            rack.set(n % kinds, knob, n as f32 * 0.37);
         }
         match n % 20 {
             // Each of these comes ten times, at a place that changes.
-            3 => assert!(rack.set_bypass(n % 5, true)),
-            7 => assert!(rack.move_to(n % 5, (n / 20) % 5)),
-            11 => assert!(rack.set_bypass(n % 5, false)),
+            3 => assert!(rack.set_bypass(n % kinds, true)),
+            7 => assert!(rack.move_to(n % kinds, (n / 20) % kinds)),
+            11 => assert!(rack.set_bypass(n % kinds, false)),
             13 => {
                 // One out, another in, and what has faded out is taken back.
-                assert!(rack.remove(n % 5));
+                assert!(rack.remove(n % kinds));
                 if let Some(effect) = spare.pop() {
                     assert!(rack.insert(2, effect).is_ok());
                 }
@@ -78,5 +80,5 @@ fn audio_thread_calls_do_not_allocate() {
     let after = CALLS.with(Cell::get);
     assert_eq!(after, before);
     assert!(left[0] != 0.25);
-    assert_eq!((rack.len(), spare.len(), rack.faults()), (5, 5, 0));
+    assert_eq!((rack.len(), spare.len(), rack.faults()), (kinds, kinds, 0));
 }
