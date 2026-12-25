@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-25)
 
 ### Added
 
@@ -89,6 +89,24 @@
   as before.
 - The module text of `cantrips::stretch` named an author of its method with
   the wrong first letter: it is W. Verhelst and M. Roelands.
+
+### Known limits
+
+- `Stretch`: under E1 (41 Hz) a saw bass can still move hits by some
+  milliseconds: over a saw at C1, 13 of 28 kicks are more than 5 ms from
+  their time at half the speed, and one is lost. From E1 up they keep their
+  time.
+- `Stretch`: a flam keeps its own gap. Two strokes 15 or 25 ms apart stay
+  as far apart as they are in the recording when it is slowed down. Over a
+  bass, at half the speed, a third to more than half of such strokes are
+  lost or heard twice.
+- `Stretch`: a hit less than 25 ms after another one is an attack only if
+  it is three times as strong, about 5 dB.
+- `cantrips-synth`: the click and the three drums are new sounds that
+  nobody has judged by ear. The hat's largest sample is about 1.3 dB higher
+  at 96 000 Hz than at 48 000 Hz, at the same loudness, and its squares are
+  about 2 dB lower at 44 100 Hz than at 96 000 Hz.
+- `cantrips-synth` is still 0.1.0 and is not on crates.io.
 
 ## 0.6.0 (2026-12-24)
 

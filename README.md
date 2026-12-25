@@ -7,7 +7,7 @@
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status: [Ready to use](https://signalsandsorcery.com/components/#what-the-status-means).** Version 0.6.0 in this repository, tested automatically on macOS, Windows and Linux and in Chrome, and at work in more than 20 of our [example apps](https://signalsandsorcery.com/examples/). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, a rack of effects, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
+**Status: [Ready to use](https://signalsandsorcery.com/components/#what-the-status-means).** Version 0.7.0 in this repository, tested automatically on macOS, Windows and Linux and in Chrome, and at work in more than 20 of our [example apps](https://signalsandsorcery.com/examples/). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, a rack of effects, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -20,8 +20,8 @@ machine, also install a C linker (`sudo apt install build-essential` on Ubuntu).
 cargo add cantrips
 ```
 
-This page describes version 0.6.0 ([crates.io](https://crates.io/crates/cantrips)). A heading that says "from 0.6.0" is about something that 0.5.0 does not
-have. To follow the main branch instead, which can be ahead of the published version, add
+This page describes version 0.7.0 ([crates.io](https://crates.io/crates/cantrips)). A heading that says "from 0.6.0" and a sentence that says "from 0.7.0" are
+about something that 0.5.0 does not have. To follow the main branch instead, which can be ahead of the published version, add
 `--git https://github.com/signalsandsorcery/cantrips-audio-dsp`.
 
 Each example with a `main` is a whole `src/main.rs`. The others are the lines that matter; put them into a `main` of your own.
@@ -173,7 +173,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **`Ballistics`:** a display meter's motion over each block's peak and mean square: a peak that falls at a set rate, a
   peak hold, a smoothed RMS and a clip count.
 - **`peak`, `peak_and_mean_square` and `WholeLevel`:** the raw linear numbers of a block or a whole signal, with no sample replaced.
-- **`level_link`:** a level's way from the audio thread to the thread that draws it, with no lock. The peak that the
+- **`level_link`** (from 0.7.0): a level's way from the audio thread to the thread that draws it, with no lock. The peak that the
   screen reads is the highest sample since it last looked, however many blocks went by.
 
 The tests include most of the EBU's synthetic test signals. EBU's own recordings have not been run, so this makes no claim of
@@ -351,10 +351,10 @@ stretch.process(&sound[..], &mut [&mut left, &mut right]);
 - **A passage may be cut anywhere:** its end is joined to its beginning, and the rounds never drift.
 - **An attack is heard once and at its time.** In a drum loop made for the test, with a bass under it, each of 64 hits is
   there once at every speed that was tried from 50 to 200 %, within 5 ms of its place. Where a hit takes 8 ms to get loud, at
-  most one in 64 is heard twice. A hit that has silence before it is on its exact frame (after 0.6.0). With sound before
+  most one in 64 is heard twice. A hit that has silence before it is on its exact frame (from 0.7.0). With sound before
   it, it is up to 4 ms early or late: `cargo run --release -p cantrips --example stretch_place` measures where hits fall.
-  The bass in that loop is a plain tone. Over a saw, a square or a pad from 41 Hz up, hits keep their time too (after
-  0.6.0); over a saw below 41 Hz they do not.
+  The bass in that loop is a plain tone. Over a saw, a square or a pad from 41 Hz up, hits keep their time too (from
+  0.7.0); over a saw below 41 Hz they do not.
 - **At its own speed and pitch** it gives the recording's own samples, bit for bit.
 - **Fixed memory,** whatever the length of the recording.
 
@@ -438,7 +438,7 @@ for (note, frame) in held.over(768, 256) {
 ```
 
 It works with the sampler and with any instrument, and it asks for no memory. The synth kit's `Instrument` has the same
-rule built in (after 0.6.0): a note there lasts at least 20 ms without it.
+rule built in (from 0.7.0): a note there lasts at least 20 ms without it.
 
 ## Cut a recording into clips (from 0.6.0)
 
