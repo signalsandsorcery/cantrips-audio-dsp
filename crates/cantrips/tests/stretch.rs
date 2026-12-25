@@ -604,6 +604,11 @@ fn the_count_sees_a_hit_that_is_missing_one_that_is_played_twice_and_late_ones()
     // Piece 60 begins at frame 50,400: between the clicks at 48,000 and at 52,800.
     let (missing, twice, _) = count(60, 4_800);
     assert_eq!((missing, twice), (1, 0), "the click at 52,800 is skipped");
+    // Missing is less than a quarter. Piece 62 begins at frame 52,080: the click at 52,800 lies in the last frames of
+    // what fades out, and a twentieth of it is there. Piece 28 begins at 23,520: the click at 24,000 lies in the
+    // middle of what fades out, and a third of it is there.
+    assert_eq!(count(62, 4_800).0, 1, "a twentieth of the click at 52,800");
+    assert_eq!(count(28, 4_800).0, 0, "a third of the click at 24,000");
     let (missing, twice, _) = count(60, -4_800);
     assert_eq!(
         (missing, twice),
@@ -685,7 +690,8 @@ fn strokes_that_ring_are_each_heard_once_when_slowed_down() {
 #[test]
 fn sped_up_hits_40_ms_apart_are_each_heard_once_and_on_time() {
     // With a whole fade kept clear on each side of every cut, the pieces fell behind their place: the clicks came
-    // more slowly than asked, and a quarter of them a whole click late.
+    // more slowly than asked. At 1.5 times the speed 50 of 240 such clicks were missing, and the others came later
+    // with every click, up to 317 ms.
     let apart = 1_920;
     let sound = clicks_every(apart);
     for speed in [1.2, 1.5] {
@@ -718,8 +724,9 @@ fn sped_up_hits_40_ms_apart_are_each_heard_once_and_on_time() {
 #[test]
 fn sped_up_hits_30_ms_apart_are_each_played_once() {
     // Closer than the pieces are long. At 1.5 times the speed each of 66 clicks is played, and once. 21 of them are
-    // more than 5 ms from their time, the furthest 10 ms. With less than 2 ms allowed at the front of what fades out
-    // more of them were late, and later.
+    // more than 5 ms from their time, the furthest 10 ms. With a tenth of the fade allowed at the front of what fades
+    // out, and not a quarter, 30 are. Before any was allowed, 16 were missing and the others were up to 312 ms from
+    // their time.
     //
     // The limits were: at most 2 clicks not heard within 10 ms of their time, which is half way to the next click. By
     // that rule 1 was not. They are now: none missing, none twice, none further than 10.5 ms, at most 22 further
@@ -788,8 +795,9 @@ fn sped_up_a_tone_under_hits_close_together_falls_into_no_hole() {
 #[test]
 fn hits_over_a_bass_with_an_edge_in_every_turn_keep_their_time() {
     // A saw, a square and two saws through a low-pass, at C2, 65 Hz, under clicks 60 ms apart. A turn of the saw lasts
-    // 15 ms and has one edge, and the 10 ms before an edge hold no other: each edge passed for an attack. Then 9 of
-    // these 29 clicks over the saw were lost at half the speed, and others were a whole gap from their time.
+    // 15 ms and has one edge, and the 10 ms before an edge hold no other: each edge passed for an attack. Then 12 of
+    // these 29 clicks over the saw were played a second time at half the speed, and they were up to 357 ms from their
+    // time.
     let alone = clicks_every(2_880);
     let begins: Vec<usize> = (2..alone.len() / 2_880 - 2)
         .map(|click| click * 2_880)
@@ -836,7 +844,7 @@ fn hits_over_a_bass_with_an_edge_in_every_turn_keep_their_time() {
 #[test]
 fn hits_over_tones_that_beat_keep_their_time() {
     // Three plain tones, a major chord at 220 Hz, get louder and quieter about 55 times a second. Each rise passed
-    // for an attack: sped up, clicks over it were lost or late.
+    // for an attack: clicks over it left their time, by up to 42 ms at 0.7 of the speed.
     let alone = clicks_every(2_880);
     let begins: Vec<usize> = (2..alone.len() / 2_880 - 2)
         .map(|click| click * 2_880)
@@ -871,7 +879,7 @@ fn hits_over_tones_that_beat_keep_their_time() {
 fn a_soft_stroke_and_a_strong_one_close_behind_are_both_heard_when_sped_up() {
     // A flam: a soft stroke, and 25 ms later one twice as strong. The second is less than 25 ms after another hit, and
     // is still an attack, since it is more than three times as strong. At 1.2 times the speed both are heard, once.
-    // Over a saw 7 of the 14 strokes were lost while the saw's edges passed for attacks.
+    // Over a saw the strokes were up to 212 ms from their time while the saw's edges passed for attacks.
     let frames = 2 * RATE as usize;
     let (mut alone, mut begins, mut noise) = (vec![0.0f32; frames], Vec::new(), 1u32);
     for pair in (12_000..frames - 12_000).step_by(12_000) {
@@ -908,8 +916,8 @@ fn a_soft_stroke_and_a_strong_one_close_behind_are_both_heard_when_sped_up() {
 #[test]
 fn sped_up_a_roll_keeps_every_stroke_near_its_time() {
     // Strokes 50 ms apart at 1.5 times the speed. Which strokes went wrong depended on where the pieces happened to
-    // fall (4 to 13 of 38 more than 5 ms off, the furthest 8 to 17 ms), so five rolls are played that differ in their
-    // noise alone.
+    // fall (in five rolls 37 of 190 strokes were more than 5 ms off, the furthest 16.5 ms), so five rolls are played
+    // that differ in their noise alone.
     let (apart, speed) = (2_400, 1.5);
     let mut otherwise = 0;
     for seed in [1, 2, 3, 4, 5] {

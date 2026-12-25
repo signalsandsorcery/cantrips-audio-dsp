@@ -234,7 +234,7 @@ impl Overlap<'_> {
     }
 
     /// Where one piece may begin if the other begins at `other`: from every frame what the other leaves over. The
-    /// places that most speaks for come first, and at the end: nowhere. A frame speaks as loudly as the piece is
+    /// places that most speak for come first, and at the end: nowhere. A frame speaks as loudly as the piece is
     /// loud in it, because that is how exactly it says the place.
     fn guesses(&self, other: Option<i64>, comes_in: bool) -> Vec<Option<i64>> {
         let mut votes: BTreeMap<i64, f64> = BTreeMap::new();
