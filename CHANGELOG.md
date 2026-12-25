@@ -11,6 +11,12 @@
   are the same as before, but for the fix below. `examples/stretch_place.rs`
   measures where hits fall.
 
+- `cantrips-synth`: a note of an `Instrument` lasts at least 20 ms. A tap
+  whose key goes down and up on the same frame was silent with most voices:
+  the note ended where it began. Now it ends when it is 20 ms old.
+  `Instrument::set_shortest_note` changes the time; 0 gives the old way. A
+  tune with notes shorter than 20 ms sounds different by this: set 0 for it.
+
 ### Fixed
 
 - `Stretch`: hits less than 86 ms apart were heard twice or three times when

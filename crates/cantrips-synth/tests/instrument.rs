@@ -86,6 +86,128 @@ fn notes_start_and_end_on_their_exact_frame() {
     }
 }
 
+/// The frames of the shortest note: 20 ms.
+const SHORTEST: usize = 960;
+
+#[test]
+fn a_tap_is_heard() {
+    // On a phone a tap can go down and up on the same frame. The voice gets its 20 ms all the same.
+    let mut synth = classic(RATE, 4);
+    synth.note_on(NoteId(1), 60.0, 1.0, 0);
+    synth.note_off(NoteId(1), 0);
+    let (left, _) = render(&mut synth, 4_800, 128);
+    assert!(peak(&left) > 0.05, "a tap is too quiet: {}", peak(&left));
+
+    // With no shortest time it ends where it begins, and this voice is silent.
+    let mut synth = classic(RATE, 4);
+    synth.set_shortest_note(0.0);
+    synth.note_on(NoteId(1), 60.0, 1.0, 0);
+    synth.note_off(NoteId(1), 0);
+    let (left, _) = render(&mut synth, 4_800, 128);
+    assert_eq!(peak(&left), 0.0);
+}
+
+#[test]
+fn a_note_ends_on_the_frame_it_is_20_ms_old_if_its_key_goes_up_sooner() {
+    let on = 60.0 / 200.0;
+    for block in [1usize, 7, 64, 128, 1_000, 6_000] {
+        let mut synth = probe(4);
+        synth.note_on(NoteId(1), 60.0, 1.0, 100); // down and up on one frame
+        synth.note_off(NoteId(1), 100);
+        synth.note_on(NoteId(2), 60.0, 1.0, 2_000); // up after 500 frames
+        synth.note_off(NoteId(2), 2_500);
+        synth.note_on(NoteId(3), 60.0, 1.0, 3_500); // up after 961: on its own frame
+        synth.note_off(NoteId(3), 4_461);
+        synth.note_on(NoteId(4), 60.0, 1.0, 5_000); // up after exactly 960
+        synth.note_off(NoteId(4), 5_960);
+        let (left, _) = render(&mut synth, 6_000, block);
+        for (n, x) in left.iter().enumerate() {
+            let sounds = (100..100 + SHORTEST).contains(&n)
+                || (2_000..2_000 + SHORTEST).contains(&n)
+                || (3_500..4_461).contains(&n)
+                || (5_000..5_960).contains(&n);
+            assert_eq!(
+                *x,
+                if sounds { on } else { 0.0 },
+                "block {block}, frame {n}"
+            );
+        }
+        assert_eq!(synth.sounding(), 0);
+    }
+}
+
+#[test]
+fn the_shortest_note_can_be_set() {
+    let ends = |seconds: &[f32]| {
+        let mut synth = probe(4);
+        for seconds in seconds {
+            synth.set_shortest_note(*seconds);
+        }
+        synth.note_on(NoteId(1), 60.0, 1.0, 10);
+        synth.note_off(NoteId(1), 10);
+        let (left, _) = render(&mut synth, 60_000, 128);
+        left.iter()
+            .rposition(|x| *x != 0.0)
+            .map(|last| last + 1 - 10)
+    };
+    assert_eq!(ends(&[]), Some(SHORTEST));
+    assert_eq!(ends(&[0.0]), None);
+    assert_eq!(ends(&[0.005]), Some(240));
+    assert_eq!(ends(&[0.5]), Some(24_000));
+    // Brought into 0 to 1 second, and what is not a number changes nothing.
+    assert_eq!(ends(&[-3.0]), None);
+    assert_eq!(ends(&[7.0]), Some(48_000));
+    assert_eq!(ends(&[0.005, f32::NAN]), Some(240));
+}
+
+#[test]
+fn a_key_struck_again_before_its_tap_is_over_begins_a_new_note() {
+    // Chords: the same id twice within 20 ms. The first note ends when the second begins, the second 20 ms later.
+    let mut synth = probe(4);
+    synth.note_on(NoteId(1), 60.0, 1.0, 0);
+    synth.note_off(NoteId(1), 0);
+    synth.note_on(NoteId(1), 72.0, 1.0, 300);
+    synth.note_off(NoteId(1), 300);
+    let (pitch, _) = render(&mut synth, 2_000, 128);
+    let (low, high) = (60.0 / 200.0, 72.0 / 200.0);
+    assert_eq!((pitch[0], pitch[299], pitch[300]), (low, low, high));
+    assert_eq!(
+        (pitch[300 + SHORTEST - 1], pitch[300 + SHORTEST]),
+        (high, 0.0)
+    );
+    assert_eq!(synth.sounding(), 0);
+
+    // One voice: a tap, and another key 300 frames later, which stays down. It is a new note in the same voice, and
+    // the end of the tap does not end it.
+    let mut synth = probe(4);
+    synth.set_mode(Mode::Mono);
+    synth.note_on(NoteId(1), 60.0, 1.0, 0);
+    synth.note_off(NoteId(1), 0);
+    synth.note_on(NoteId(2), 72.0, 1.0, 300);
+    synth.note_off(NoteId(2), 5_000);
+    let (pitch, starts) = render(&mut synth, 6_000, 128);
+    assert_eq!((pitch[299], starts[299]), (60.0 / 200.0, 0.01));
+    assert_eq!((pitch[300], starts[300]), (72.0 / 200.0, 0.02));
+    assert!(pitch[300..5_000].iter().all(|x| *x == 72.0 / 200.0));
+    assert_eq!(pitch[5_000], 0.0);
+    assert_eq!(synth.sounding(), 0);
+}
+
+#[test]
+fn with_no_room_to_wait_a_tap_ends_at_once_and_never_hangs() {
+    let mut synth = probe(4);
+    synth.note_on(NoteId(1), 60.0, 1.0, 0);
+    synth.note_off(NoteId(1), 0);
+    // 256 wait: the queue is full.
+    for _ in 0..254 {
+        assert!(synth.note_off(NoteId(99), 100_000));
+    }
+    assert!(!synth.note_off(NoteId(99), 100_000));
+    let (left, _) = render(&mut synth, 2_000, 128);
+    assert_eq!(peak(&left), 0.0);
+    assert_eq!(synth.sounding(), 0);
+}
+
 /// Plays a fixed, busy piece on `synth` in blocks of `block` and returns the sound. Controls change every 4 800
 /// frames, where every block size tried has a block's end.
 fn piece(block: usize, mode: Mode) -> Vec<f32> {
@@ -542,6 +664,7 @@ fn one_voice_playing_glides_and_starts_only_from_no_key() {
     // More keys than the eight it remembers: the oldest is forgotten, nothing breaks.
     let mut synth = probe(1);
     synth.set_mode(Mode::Mono);
+    synth.set_shortest_note(0.0); // the note here is shorter than 20 ms
     for n in 0..12u64 {
         synth.note_on(NoteId(n), 40.0 + n as f32, 1.0, 0);
     }
@@ -822,6 +945,7 @@ fn without_a_limiter_a_sum_that_is_no_number_is_silence_and_is_counted() {
     let mut synth = Instrument::new(RATE, &[], 4, |_| Huge(false))
         .expect("in range")
         .without_limiter();
+    synth.set_shortest_note(0.0); // the second note here is shorter than 20 ms
     // One such voice alone gives numbers, and they pass.
     assert!(synth.note_on(NoteId(1), 60.0, 1.0, 0));
     assert!(synth.note_on(NoteId(2), 64.0, 1.0, 100));

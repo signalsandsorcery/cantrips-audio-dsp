@@ -433,7 +433,8 @@ for (note, frame) in held.over(768, 256) {
 }
 ```
 
-It works with the sampler and with any instrument, and it asks for no memory.
+It works with the sampler and with any instrument, and it asks for no memory. The synth kit's `Instrument` has the same
+rule built in (after 0.6.0): a note there lasts at least 20 ms without it.
 
 ## Cut a recording into clips (from 0.6.0)
 

@@ -114,6 +114,9 @@ A setter that gets the values it already has returns after a comparison, so a vo
 - **Exact frames.** `note_on(id, key, velocity, frame)` and `note_off(id, frame)` name a frame of the next
   `process` call. `set_at(control, value, frame)` does the same for a control, so a tune can turn a knob exactly
   on a beat. Up to 256 notes and control changes can wait; one more is refused with `false`.
+- **A tap is heard.** A note lasts at least 20 ms. On a phone a key can go down and up on the same frame; the
+  note then ends when it is 20 ms old. `set_shortest_note(seconds)` changes the time, and 0 ends every note on
+  the frame its key goes up.
 - **One voice with glide.** `set_mode(Mode::Mono)` and `set_glide(seconds)`. A key pressed while another is held
   changes the pitch and does not start the envelope again. When it is let go, the pitch returns to the newest of
   the keys still held (it remembers 8).
