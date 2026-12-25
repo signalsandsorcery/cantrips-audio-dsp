@@ -1069,6 +1069,53 @@ fn slowed_down_a_note_keeps_its_level_before_the_next_note() {
 }
 
 #[test]
+fn slowed_down_hits_over_a_tone_are_not_early_on_the_whole() {
+    // A piece is laid towards the next attack only when that attack is near enough to fall inside it. An attack
+    // further off is only where the comparison ends. Aimed at from too far, the pieces lie early, and so do the
+    // clicks: by 1.5 ms on the whole, over this tone at half the speed.
+    let (mut sum, mut clicks) = (0.0, 0);
+    for apart in [4_080, 4_560, 5_040, 5_520, 6_000, 6_480, 6_960] {
+        let alone = clicks_every(apart);
+        let begins: Vec<usize> = (1..alone.len() / apart - 1)
+            .map(|click| click * apart)
+            .collect();
+        let side: Vec<f32> = (0..alone.len())
+            .map(|n| alone[n] + (0.2 * (TAU * 220.0 * n as f64 / f64::from(RATE)).sin()) as f32)
+            .collect();
+        let placed = stretch_hits::place(&side, 0.5);
+        let found = placed.count(&alone, &begins);
+        assert_eq!((found.missing, found.twice), (0, 0), "{apart} apart");
+        for hit in placed.hits(&alone, &begins) {
+            sum += hit.ms().unwrap();
+            clicks += 1;
+        }
+    }
+    let mean = sum / f64::from(clicks);
+    println!(
+        "{clicks} clicks over a tone at half the speed are {mean:+.2} ms from their time on the whole"
+    );
+    assert!(mean.abs() < 0.75, "{mean:+.2} ms on the whole");
+}
+
+#[test]
+fn sped_up_a_stroke_in_a_roll_keeps_its_level() {
+    // Where a candidate holds the next attack, the whole of it is compared, attack and all: the attack says where
+    // the piece goes, and it meets itself in the piece that plays. Compared only up to the attack, the piece is laid
+    // by what sounds before, a fade falls on the attack, and the stroke loses 3 dB of its first frames.
+    let (apart, speed) = (1_920, 1.5);
+    let mut softest = 0.0f64;
+    for seed in [1, 2, 3, 4, 5] {
+        let (sound, count) = strokes_of(seed, apart, 400.0, false);
+        let begins: Vec<usize> = (1..=count).map(|stroke| stroke * apart).collect();
+        let found = stretch_hits::place(&sound, speed).count(&sound, &begins);
+        assert_eq!((found.missing, found.twice), (0, 0), "roll {seed}");
+        softest = softest.min(found.softest);
+    }
+    println!("strokes 40 ms apart at {speed}: the softest has {softest:+.1} dB of its level");
+    assert!(softest > -2.3, "{softest:+.1} dB of a stroke");
+}
+
+#[test]
 fn another_pitch_is_exact_and_the_length_stays() {
     let sound = sine(440.0, 48_000);
     for pitch in [0.5, 2.0_f64.powf(-5.0 / 12.0), 1.5, 2.0] {
