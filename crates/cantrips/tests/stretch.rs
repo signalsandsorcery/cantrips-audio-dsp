@@ -657,6 +657,151 @@ fn sped_up_a_tone_under_hits_close_together_falls_into_no_hole() {
     }
 }
 
+/// What became of hits that were played over something else: how many are lost, how many are heard twice, and how far
+/// the furthest is from its time, in ms.
+///
+/// `alone` has the hits without what sounds under them, on the frames `begins`. A hit is looked for by its own first
+/// 2 ms, which nothing else has: by their changes from frame to frame, so that a low wave under it counts for little.
+/// Where they fit best, nearer to its time than to a neighbour's, the hit is. Less than a quarter of it there counts as
+/// lost, and half of it at a second place, 2 ms and more away, as heard twice.
+fn hits_found(alone: &[f32], begins: &[usize], heard: &[f32], speed: f64) -> (usize, usize, f64) {
+    let moves = |sound: &[f32], n: usize| f64::from(sound[n]) - f64::from(sound[n - 1]);
+    let (mut lost, mut twice, mut furthest) = (0, 0, 0.0f64);
+    for (n, begin) in begins.iter().enumerate() {
+        let own: Vec<f64> = (*begin..begin + 96).map(|n| moves(alone, n)).collect();
+        let whole: f64 = own.iter().map(|x| x * x).sum();
+        let due = *begin as f64 / speed;
+        // From half way after the hit before to half way before the next.
+        let before = n.checked_sub(1).map(|n| (begin - begins[n]) as f64 / speed);
+        let after = begins.get(n + 1).map(|next| (next - begin) as f64 / speed);
+        let (before, after) = (
+            before.or(after).unwrap_or(0.0),
+            after.or(before).unwrap_or(0.0),
+        );
+        let (from, to) = (
+            (due - before / 2.0).max(1.0) as usize,
+            (due + after / 2.0) as usize,
+        );
+        let fits: Vec<(usize, f64)> = (from..to.min(heard.len() - 96))
+            .map(|at| {
+                let fit: f64 = (0..96).map(|k| own[k] * moves(heard, at + k)).sum();
+                (at, fit / whole)
+            })
+            .collect();
+        let best = fits
+            .iter()
+            .copied()
+            .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+        if best.1 < 0.25 {
+            lost += 1;
+            continue;
+        }
+        twice += usize::from(
+            fits.iter()
+                .any(|(at, fit)| at.abs_diff(best.0) >= 96 && *fit >= 0.5),
+        );
+        furthest = furthest.max((best.0 as f64 - due).abs() * 1_000.0 / f64::from(RATE));
+    }
+    (lost, twice, furthest)
+}
+
+#[test]
+fn hits_over_a_bass_with_an_edge_in_every_turn_keep_their_time() {
+    // A saw, a square and two saws through a low-pass, at C2, 65 Hz, under clicks 60 ms apart. A turn of the saw lasts
+    // 15 ms and has one edge, and the 10 ms before an edge hold no other: each edge passed for an attack. Then 9 of
+    // these 29 clicks over the saw were lost at half the speed, and others were a whole gap from their time.
+    let alone = clicks_every(2_880);
+    let begins: Vec<usize> = (2..alone.len() / 2_880 - 2)
+        .map(|click| click * 2_880)
+        .collect();
+    let saw = |hz: f64, n: usize| 2.0 * (hz * n as f64 / f64::from(RATE)).fract() - 1.0;
+    let smooth = 1.0 - (-TAU * 700.0 / f64::from(RATE)).exp();
+    for wave in ["saw", "square", "two saws through a low-pass"] {
+        let mut low = 0.0;
+        let side: Vec<f32> = (0..alone.len())
+            .map(|n| {
+                let x = 0.2
+                    * match wave {
+                        "saw" => saw(65.406, n),
+                        "square" => saw(65.406, n).signum(),
+                        _ => 0.5 * (saw(65.406 * 0.997, n) + saw(65.406 * 1.003, n)),
+                    };
+                low += smooth * (x - low);
+                alone[n] + (if wave.starts_with("two") { low } else { x }) as f32
+            })
+            .collect();
+        for speed in [0.5, 0.7, 1.2, 1.5] {
+            let (lost, twice, furthest) = hits_found(&alone, &begins, &all(&side, speed), speed);
+            println!(
+                "{wave}, speed {speed}: {lost} lost, {twice} twice, the furthest {furthest:.1} ms"
+            );
+            assert_eq!((lost, twice), (0, 0), "{wave}, speed {speed}");
+            assert!(
+                furthest <= 5.0,
+                "{wave}, speed {speed}: a click is {furthest:.1} ms from its time"
+            );
+        }
+    }
+}
+
+#[test]
+fn hits_over_tones_that_beat_keep_their_time() {
+    // Three plain tones, a major chord at 220 Hz, get louder and quieter about 55 times a second. Each rise passed
+    // for an attack: sped up, clicks over it were lost or late.
+    let alone = clicks_every(2_880);
+    let begins: Vec<usize> = (2..alone.len() / 2_880 - 2)
+        .map(|click| click * 2_880)
+        .collect();
+    let side: Vec<f32> = (0..alone.len())
+        .map(|n| {
+            let tone =
+                |hz: f64, begins: f64| (TAU * (hz * n as f64 / f64::from(RATE) + begins)).sin();
+            let chord = tone(220.0, 0.0) + tone(277.18, 0.2) + tone(329.63, 0.4);
+            alone[n] + (0.2 * chord / 3.0f64.sqrt()) as f32
+        })
+        .collect();
+    for speed in [0.7, 1.2, 1.5] {
+        let (lost, twice, furthest) = hits_found(&alone, &begins, &all(&side, speed), speed);
+        println!("speed {speed}: {lost} lost, {twice} twice, the furthest {furthest:.1} ms");
+        assert_eq!((lost, twice), (0, 0), "speed {speed}");
+        assert!(
+            furthest <= 5.0,
+            "speed {speed}: a click is {furthest:.1} ms from its time"
+        );
+    }
+}
+
+#[test]
+fn a_soft_stroke_and_a_strong_one_close_behind_are_both_heard_when_sped_up() {
+    // A flam: a soft stroke, and 25 ms later one twice as strong. The second is less than 25 ms after another hit, and
+    // is still an attack, since it is more than three times as strong. At 1.2 times the speed both are heard, once.
+    // Over a saw 7 of the 14 strokes were lost while the saw's edges passed for attacks.
+    let frames = 2 * RATE as usize;
+    let (mut alone, mut begins, mut noise) = (vec![0.0f32; frames], Vec::new(), 1u32);
+    for pair in (12_000..frames - 12_000).step_by(12_000) {
+        for (begin, level) in [(pair, 0.25), (pair + 1_200, 0.5)] {
+            begins.push(begin);
+            for k in 0..600 {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let hiss = f64::from(noise >> 16) / 32_768.0 - 1.0;
+                let hiss = if k == 0 { 1.0 } else { hiss };
+                alone[begin + k] += (level * hiss * (-(k as f64) / 100.0).exp()) as f32;
+            }
+        }
+    }
+    let saw = |n: usize| (0.2 * (2.0 * (65.406 * n as f64 / f64::from(RATE)).fract() - 1.0)) as f32;
+    let over: Vec<f32> = alone.iter().enumerate().map(|(n, x)| x + saw(n)).collect();
+    for (name, side) in [("alone", &alone), ("over a saw", &over)] {
+        let (lost, twice, furthest) = hits_found(&alone, &begins, &all(side, 1.2), 1.2);
+        println!("{name}: {lost} lost, {twice} twice, the furthest {furthest:.1} ms");
+        assert_eq!((lost, twice), (0, 0), "{name}");
+        assert!(
+            furthest <= 5.0,
+            "{name}: a stroke is {furthest:.1} ms from its time"
+        );
+    }
+}
+
 #[test]
 fn sped_up_a_roll_keeps_every_stroke_near_its_time() {
     // Strokes 50 ms apart at 1.5 times the speed. Which strokes went wrong depended on where the pieces happened to

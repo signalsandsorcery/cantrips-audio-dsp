@@ -36,6 +36,12 @@
 //! and no later piece goes back before it. Sped up, there is less room: an attack may then lie in the first quarter of
 //! what fades out, or come in the last quarter of what fades in.
 //!
+//! An attack is a place where the sound's change from frame to frame gets six times stronger, from the 10 ms before it
+//! to the 2 ms after it, and three times stronger than the strongest 2 ms in the 25 ms before it. The second part is
+//! for waves with an edge in every turn, such as a saw bass, and for tones that beat: what comes again within 25 ms is
+//! the sound itself and no attack. Both rules and their numbers are this crate's own, found by measuring, and are not
+//! from the paper.
+//!
 //! **Another pitch** is a second step. The pieces are laid so that the result lasts longer by as much as the pitch goes up,
 //! and that result is then read faster by the same amount, with the sampler's windowed sinc between its samples. Upwards,
 //! what would not fit below half the sample rate is filtered out first.
@@ -68,10 +74,17 @@
 //!   speed.
 //! - At twice the speed attacks less than about 60 ms apart are too many for pieces of 35 ms: of 240 clicks 40 ms apart 5
 //!   are lost and 70 are 5 to 8 ms from their time.
-//! - Attacks over tones that beat fast lose their place when the sound is sped up. A chord of plain tones at 220, 277 and
-//!   330 Hz gets louder and quieter about 55 times a second. Of 46 clicks 60 ms apart over it, 11 are more than 5 ms from
-//!   their time at 1.2 times the speed, and from 1.5 times the speed some are lost. The likely cause: such a rise passes
-//!   for an attack. That was not followed up, and it is not mended. Over one tone the clicks keep their time.
+//! - A wave whose edges are more than 25 ms apart is taken for a row of attacks: a saw, or two saws through a low-pass,
+//!   below E1 (41 Hz). Hits over such a note lose their place at every speed: over a saw at C1, 33 Hz, 13 of 28 kicks are
+//!   more than 5 ms from their time at half the speed. A square wave has two edges in a turn and is safe an octave
+//!   lower. From E1 up, clicks, drums and kicks over a saw, a square and two saws through a low-pass keep their time,
+//!   and so do clicks over a chord of plain tones.
+//! - A hit less than 25 ms after another one is an attack only if it is three times as strong, about 5 dB. Two strokes
+//!   15 or 25 ms apart, as in a flam, stay as far apart as they are in the recording when it is slowed down, since they
+//!   are closer than a piece is long; over a bass, at half the speed, a third to more than half of the strokes are lost
+//!   or heard twice.
+//! - A chord under hits is laid by likeness alone, and no place fits three tones at once: for a moment the chord of
+//!   plain tones at 220, 277 and 330 Hz is up to 5 dB quieter, sped up.
 //! - A noise that dies away fast, such as a closed hi-hat, has a tail that gets louder again for a moment when it is slowed
 //!   down: a piece reads a louder part of the tail a second time. In the test at half the speed that is more than 20 dB
 //!   under the stroke.
@@ -107,6 +120,11 @@ const REACH_SECONDS: f64 = 0.008;
 const ATTACK: f64 = 6.0;
 const BEFORE_SECONDS: f64 = 0.010;
 const AFTER_SECONDS: f64 = 0.002;
+/// And its 2 ms are this many times stronger than the strongest 2 ms in the 25 ms before it. A saw wave has an edge in
+/// every turn, and below 100 Hz the 10 ms before an edge hold no other: by the first rule alone each turn of a bass note
+/// is an attack. Two tones that beat rise in the same way. What comes again and again within 25 ms is the sound itself.
+const STRONGER: f64 = 3.0;
+const FAR_SECONDS: f64 = 0.025;
 /// Weaker than this a change is not looked at, as a mean square.
 const FAINT: f64 = 1e-6;
 /// Frames before and after a place that are read for one frame at another pitch: the kernel's half, twice as wide when the
@@ -264,6 +282,7 @@ fn clean(x: f32) -> f32 {
 struct Attacks {
     before: usize,
     after: usize,
+    far: usize,
     /// The strength of the changes, added up from the first one looked at. Whole numbers, so that a sum does not depend on
     /// where it was begun.
     sums: Vec<u64>,
@@ -272,15 +291,25 @@ struct Attacks {
 }
 
 impl Attacks {
+    /// How many sums a search of `count` places needs: the changes from 25 ms before the first rise to 2 ms after the
+    /// last, and nought before them.
+    fn sums_for(&self, count: usize) -> usize {
+        count + 2 * self.before + self.far + self.after + 1
+    }
+
     fn new(rate: f64, most: usize) -> Attacks {
         let before = (BEFORE_SECONDS * rate).round() as usize;
         let after = (AFTER_SECONDS * rate).round() as usize;
-        Attacks {
+        let far = ((FAR_SECONDS * rate).round() as usize).max(before);
+        let mut attacks = Attacks {
             before,
             after,
-            sums: vec![0; most + 3 * before + after + 1],
+            far,
+            sums: Vec::new(),
             rises: vec![0.0; most + 2 * before],
-        }
+        };
+        attacks.sums = vec![0; attacks.sums_for(most)];
+        attacks
     }
 
     /// Looks at the places from `from` up to, but not including, `to`, and calls `found` with each attack in turn.
@@ -291,11 +320,12 @@ impl Attacks {
         (from, to): (i64, i64),
         mut found: impl FnMut(i64),
     ) {
-        let (before, after) = (self.before, self.after);
+        let (before, after, far) = (self.before, self.after, self.far);
         let count = ((to - from).max(0) as usize).min(self.rises.len() - 2 * before);
-        let first = from - 2 * before as i64;
+        let first = from - (before + far) as i64;
         // Changes, as squares of whole numbers.
-        let sums = &mut self.sums[..=count + 3 * before + after];
+        let needed = self.sums_for(count);
+        let sums = &mut self.sums[..needed];
         let sides = [sound.channel(0), sound.channel(1).or(sound.channel(0))];
         let at = |place: i64| sides.map(|side| path.sample(side.unwrap_or_default(), place));
         let (mut last, mut sum) = (at(first - 1), 0u64);
@@ -309,18 +339,29 @@ impl Attacks {
             }
             *out = sum;
         }
-        // rises[n] belongs to the place `first + before + n`.
+        // rises[n] belongs to the place `first + far + n`.
         let faint = FAINT * 2.0 * 65_536.0 * 65_536.0;
+        let step = (after / 4).max(1);
         let rises = &mut self.rises[..count + 2 * before];
         for (n, rise) in rises.iter_mut().enumerate() {
-            let here = n + before;
+            let here = n + far;
             let mean = |from: usize, to: usize| (sums[to] - sums[from]) as f64 / (to - from) as f64;
             let (old, new) = (mean(here - before, here), mean(here, here + after));
-            *rise = if new > faint {
-                (new / (old + 0.1 * faint)) as f32
-            } else {
-                0.0
-            };
+            if new <= faint {
+                *rise = 0.0;
+                continue;
+            }
+            let mut old = old;
+            if new >= ATTACK * old {
+                // Only then is the strongest stretch before it looked for, a quarter of its length apart.
+                let (mut most, mut at) = (0, here - far);
+                while at + after <= here {
+                    most = most.max(sums[at + after] - sums[at]);
+                    at += step;
+                }
+                old = old.max(most as f64 / after as f64 * (STRONGER / ATTACK));
+            }
+            *rise = (new / (old + 0.1 * faint)) as f32;
         }
         for n in before..before + count {
             let rise = rises[n];

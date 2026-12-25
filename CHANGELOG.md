@@ -23,6 +23,18 @@
 
 ### Fixed
 
+- `Stretch`: drum hits over a synth bass lost their place at every speed,
+  slowed down and sped up. A saw wave has an edge in every turn, and below
+  100 Hz each edge was taken for a hit: of 116 clicks 60 ms apart over saws
+  at four low notes, 18 were lost at half the speed and 92 were more than
+  5 ms from their time. Tones that beat did the same: three plain tones at
+  220, 277 and 330 Hz. Now a hit must also be three times as strong as the
+  strongest 2 ms in the 25 ms before it, and what comes again within 25 ms
+  is the sound itself. Clicks, drums and kicks over a saw, a square and two
+  saws through a low-pass at 41, 65 and 98 Hz keep their time from half
+  the speed to 1.5 times the speed. Still wrong: a saw below 41 Hz, whose
+  edges are more than 25 ms apart. 0.6.0 has the fault too. A recording
+  with a low bass or a chord in it sounds different by this.
 - `Stretch`: hits less than 86 ms apart were heard twice or three times when
   the recording was slowed to half its speed (less than 61 ms at 0.7 of it):
   a piece laid towards the next hit began before the one just heard. In a

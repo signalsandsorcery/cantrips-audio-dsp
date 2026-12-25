@@ -20,6 +20,10 @@
 //!
 //! A third table has clicks over tones from 55 to 880 Hz and over a chord, sped up, where a cut is allowed nearer to a
 //! hit: how much quieter does the tone get for a moment, and how much of a click is lost? One run each.
+//!
+//! A fourth table has hits over a synth's bass that holds: a saw, a square, and two saws a little apart through a
+//! low-pass, at C1, C2 and G2 and as low fifths. Such a wave has an edge in every turn, and an edge must not pass for
+//! a hit. Over it: clicks, drums, kicks alone, and flams, whose two strokes are 25 and 15 ms apart.
 
 use cantrips::stretch::Stretch;
 use std::f64::consts::TAU;
@@ -37,6 +41,9 @@ enum Kind {
     Clicks,
     ClicksOverATone(f64),
     Drums,
+    DrumsAlone,
+    /// The bar's kick on every hit.
+    Kicks,
 }
 
 fn recording(kind: Kind, seed: u32) -> Vec<f32> {
@@ -54,7 +61,11 @@ fn recording(kind: Kind, seed: u32) -> Vec<f32> {
             } else {
                 0.0
             };
-            let drum = match hit % 4 {
+            let drum = match if matches!(kind, Kind::Kicks) {
+                0
+            } else {
+                hit % 4
+            } {
                 0 => {
                     let turns = 50.0 * at + 6.0 * (1.0 - (-at * 30.0).exp());
                     (TAU * turns).cos() * (-at * 18.0).exp() + 0.2 * hiss * (-at * 300.0).exp()
@@ -67,6 +78,7 @@ fn recording(kind: Kind, seed: u32) -> Vec<f32> {
                 Kind::Clicks => 0.5 * click,
                 Kind::ClicksOverATone(hz) => 0.5 * click + tone(hz),
                 Kind::Drums => 0.5 * drum + tone(55.0),
+                Kind::DrumsAlone | Kind::Kicks => 0.5 * drum,
             }) as f32
         })
         .collect()
@@ -382,8 +394,120 @@ fn under_clicks(tones: &[(f64, f64)], lowest: f64, apart: usize, speed: f64) -> 
     (count, least)
 }
 
+/// A wave with an edge in every turn, as a synth's bass has.
+#[derive(Clone, Copy)]
+enum Wave {
+    Saw,
+    Square,
+    /// Two saws, 0.3 % under and over the note, through a low-pass at 700 Hz.
+    Pad,
+}
+
+/// Notes of a wave that hold, each at its frequency in Hz, at a level of 0.2 together.
+fn bass(wave: Wave, notes: &[f64], frames: usize) -> Vec<f32> {
+    let saw = |hz: f64, n: usize| 2.0 * (hz * n as f64 / f64::from(RATE)).fract() - 1.0;
+    let smooth = 1.0 - (-TAU * 700.0 / f64::from(RATE)).exp();
+    let mut low = 0.0;
+    (0..frames)
+        .map(|n| {
+            let sum: f64 = notes
+                .iter()
+                .map(|hz| match wave {
+                    Wave::Saw => saw(*hz, n),
+                    Wave::Square => saw(*hz, n).signum(),
+                    Wave::Pad => 0.5 * (saw(hz * 0.997, n) + saw(hz * 1.003, n)),
+                })
+                .sum();
+            let x = 0.2 * sum / (notes.len().max(1) as f64).sqrt();
+            low += smooth * (x - low);
+            (if matches!(wave, Wave::Pad) { low } else { x }) as f32
+        })
+        .collect()
+}
+
+/// Two seconds of strokes of a dry stick, 4 ms of noise each, in pairs: a soft one, and `gap` frames later one twice
+/// as strong. A pair every 250 ms. Returns the sound and the frames the strokes begin on.
+fn flams(seed: u32, gap: usize) -> (Vec<f32>, Vec<usize>) {
+    let frames = 2 * RATE as usize;
+    let (mut sound, mut begins, mut noise) = (vec![0.0f32; frames], Vec::new(), seed);
+    for pair in (12_000..frames - 12_000).step_by(12_000) {
+        for (begin, level) in [(pair, 0.25), (pair + gap, 0.5)] {
+            begins.push(begin);
+            for k in 0..600 {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let hiss = f64::from(noise >> 16) / 32_768.0 - 1.0;
+                let hiss = if k == 0 { 1.0 } else { hiss };
+                sound[begin + k] += (level * hiss * (-(k as f64) / 100.0).exp()) as f32;
+            }
+        }
+    }
+    (sound, begins)
+}
+
+/// What became of hits that were played over something else.
+///
+/// `alone` has the hits without what sounds under them, `begins` the frames they begin on, `heard` is the output. A hit
+/// is looked for by its own first 2 ms, which nothing else has: by their changes from frame to frame, so that a low
+/// wave under the hit counts for little. Where they fit best, between half way from the hit before and half way to the
+/// next, the hit is. How much of it is there is the fit: 1 is all of it. Less than a quarter counts as lost. A second
+/// place 2 ms and more away with half of it counts as heard twice.
+fn found_by_itself(alone: &[f32], begins: &[usize], heard: &[f32], speed: f64) -> Count {
+    let changes = |sound: &[f32], from: usize| -> Vec<f64> {
+        (from..from + 96)
+            .map(|n| f64::from(sound[n]) - f64::from(sound[n - 1]))
+            .collect()
+    };
+    let moves: Vec<f64> = (0..heard.len())
+        .map(|n| f64::from(heard[n]) - f64::from(heard[n.max(1) - 1]))
+        .collect();
+    let mut count = Count::default();
+    for (n, begin) in begins.iter().enumerate() {
+        let own = changes(alone, *begin);
+        let whole: f64 = own.iter().map(|x| x * x).sum();
+        let due = *begin as f64 / speed;
+        let before = n.checked_sub(1).map(|n| (begin - begins[n]) as f64 / speed);
+        let after = begins.get(n + 1).map(|next| (next - begin) as f64 / speed);
+        let (before, after) = (
+            before.or(after).unwrap_or(0.0),
+            after.or(before).unwrap_or(0.0),
+        );
+        let from = (due - before / 2.0).max(1.0) as usize;
+        let to = ((due + after / 2.0) as usize).min(moves.len().saturating_sub(96));
+        let fits: Vec<(usize, f64)> = (from..to)
+            .map(|at| {
+                let fit: f64 = own
+                    .iter()
+                    .zip(&moves[at..at + 96])
+                    .map(|(a, b)| a * b)
+                    .sum();
+                (at, fit / whole)
+            })
+            .collect();
+        let best = fits
+            .iter()
+            .copied()
+            .fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+        count.hits += 1;
+        if best.1 < 0.25 {
+            count.missed += 1;
+            continue;
+        }
+        let twice = fits
+            .iter()
+            .any(|(at, fit)| at.abs_diff(best.0) >= 96 && *fit >= 0.5);
+        count.doubled += usize::from(twice);
+        let ms = (best.0 as f64 - due).abs() * 1_000.0 / f64::from(RATE);
+        count.furthest = count.furthest.max(ms);
+        count.off += usize::from(ms > 5.0);
+        count.softest = count.softest.min(20.0 * best.1.log10());
+    }
+    count
+}
+
 /// Makes a recording from the number that begins its noise.
 type Make<'a> = &'a dyn Fn(u32) -> Vec<f32>;
+/// Hits without anything under them, and the frames they begin on.
+type Hits = (Vec<f32>, Vec<usize>);
 /// A name, tones as [`clicks_every`] takes them, and the lowest thing in them in Hz.
 type Tones<'a> = (&'a str, &'a [(f64, f64)], f64);
 
@@ -474,6 +598,70 @@ fn main() {
                 print!(" {cell:<24}");
             }
             println!();
+        }
+    }
+    println!();
+    println!(
+        "Hits over a bass that holds. At each speed: hits lost, heard twice, more than 5 ms from their time, and \
+         the furthest in ms. Two seconds each. The basses of a wave are added up: E1, C2, G2 and C2 + G2, and apart \
+         from them C1 and C1 + G1, whose turn of 31 ms is longer than the 25 ms that the search looks back."
+    );
+    println!(
+        "{:<22} {:<12} {:>5}   {:<18} {:<18} {:<18} {:<18}",
+        "hits", "bass", "hits", "speed 0.5", "speed 0.7", "speed 1.2", "speed 1.5"
+    );
+    let (c1, e1, g1, c2, g2) = (32.703, 41.203, 48.999, 65.406, 97.999);
+    let from_e1: [&[f64]; 4] = [&[e1], &[c2], &[g2], &[c2, g2]];
+    let with_c1: [&[f64]; 2] = [&[c1], &[c1, g1]];
+    let silence: [&[f64]; 1] = [&[]];
+    let bar = |kind: Kind| -> Hits {
+        let begins = (1..HITS - 1).map(|hit| hit * HIT).collect();
+        (recording(kind, 1), begins)
+    };
+    let over: [(&str, Hits); 5] = [
+        ("clicks 60 ms apart", {
+            let begins = (2..two_seconds / 2_880 - 2)
+                .map(|click| click * 2_880)
+                .collect();
+            (clicks_every(1, 2_880, two_seconds, &[]), begins)
+        }),
+        ("drums, 125 ms apart", bar(Kind::DrumsAlone)),
+        ("kicks, 125 ms apart", bar(Kind::Kicks)),
+        ("flams, 25 ms", flams(1, 1_200)),
+        ("flams, 15 ms", flams(1, 720)),
+    ];
+    for (name, (alone, begins)) in &over {
+        let basses: [(&str, Wave, &[&[f64]]); 7] = [
+            ("none", Wave::Saw, &silence),
+            ("saw", Wave::Saw, &from_e1),
+            ("saw, C1", Wave::Saw, &with_c1),
+            ("square", Wave::Square, &from_e1),
+            ("square, C1", Wave::Square, &with_c1),
+            ("pad", Wave::Pad, &from_e1),
+            ("pad, C1", Wave::Pad, &with_c1),
+        ];
+        for (wave_name, wave, notes) in basses {
+            let mut line = String::new();
+            let mut hits = 0;
+            for speed in [0.5, 0.7, 1.2, 1.5] {
+                let mut count = Count::default();
+                for notes in notes {
+                    let under = bass(wave, notes, alone.len());
+                    let side: Vec<f32> = alone
+                        .iter()
+                        .zip(&under)
+                        .map(|(hit, under)| hit + under)
+                        .collect();
+                    count = count.and(found_by_itself(alone, begins, &once(&side, speed), speed));
+                }
+                hits = count.hits;
+                let cell = format!(
+                    "{} {} {} ({:.1})",
+                    count.missed, count.doubled, count.off, count.furthest
+                );
+                line.push_str(&format!(" {cell:<18}"));
+            }
+            println!("{name:<22} {wave_name:<12} {hits:>5}  {line}");
         }
     }
     println!();

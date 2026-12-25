@@ -351,6 +351,8 @@ stretch.process(&sound[..], &mut [&mut left, &mut right]);
   there once at every speed that was tried from 50 to 200 %, within 5 ms of its place. Where a hit takes 8 ms to get loud, at
   most one in 64 is heard twice. A hit that has silence before it is on its exact frame (after 0.6.0). With sound before
   it, it is up to 4 ms early or late: `cargo run --release -p cantrips --example stretch_place` measures where hits fall.
+  The bass in that loop is a plain tone. Over a saw, a square or a pad from 41 Hz up, hits keep their time too (after
+  0.6.0); over a saw below 41 Hz they do not.
 - **At its own speed and pitch** it gives the recording's own samples, bit for bit.
 - **Fixed memory,** whatever the length of the recording.
 
