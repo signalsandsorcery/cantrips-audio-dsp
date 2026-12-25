@@ -58,8 +58,10 @@
 //! - An attack that is less than about 8 dB stronger than what sounds before it is not looked for, and can sound twice when
 //!   it is slowed down.
 //! - Attacks 40 ms apart and more are each heard once when they are slowed down; closer ones were not tried. Sped up, attacks
-//!   that close are too many for the pieces: at 1.5 times the speed a quarter of the clicks 40 ms apart are lost, and of the
-//!   strokes of a roll 50 ms apart a quarter are 5 to 12 ms from their time. `examples/stretch_place.rs` counts them.
+//!   that close are too many for the pieces: at 1.5 times the speed a quarter of the clicks 40 ms apart are lost
+//!   (`examples/stretch_place.rs` counts them). Of the strokes of a roll 50 ms apart, a tenth to a third are more than 5 ms
+//!   from their time, the furthest 8 to 17 ms, in five rolls that differ in their noise alone. Which strokes it is depends on
+//!   where the pieces happen to fall.
 //! - A noise that dies away fast, such as a closed hi-hat, has a tail that gets louder again for a moment when it is slowed
 //!   down: a piece reads a louder part of the tail a second time. In the test at half the speed that is more than 20 dB
 //!   under the stroke.

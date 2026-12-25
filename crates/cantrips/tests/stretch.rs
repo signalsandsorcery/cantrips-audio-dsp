@@ -468,9 +468,14 @@ fn hits_close_together_are_each_heard_once_when_slowed_down() {
 /// twice as loud. `bright` strokes are the noise's changes alone, like a hi-hat; the others have a low tone under them,
 /// like a snare. Returns the sound and how many strokes it has.
 fn strokes(apart: usize, ring: f64, bright: bool) -> (Vec<f32>, usize) {
+    strokes_of(1, apart, ring, bright)
+}
+
+/// The same from another run of noise.
+fn strokes_of(seed: u32, apart: usize, ring: f64, bright: bool) -> (Vec<f32>, usize) {
     let frames = 2 * RATE as usize;
     let mut sound = vec![0.0f32; frames];
-    let (mut noise, mut last, mut count) = (1u32, 0.0, 0);
+    let (mut noise, mut last, mut count) = (seed, 0.0, 0);
     for begin in (apart..frames - apart).step_by(apart) {
         let level = if count % 4 == 0 { 0.6 } else { 0.3 };
         count += 1;
@@ -556,6 +561,42 @@ fn strokes_that_ring_are_each_heard_once_when_slowed_down() {
                 "strokes {apart} apart at speed {speed}: not every stroke is heard"
             );
         }
+    }
+}
+
+#[test]
+fn sped_up_a_roll_loses_no_more_than_it_did() {
+    // Strokes 50 ms apart are too many for the pieces at 1.5 times the speed: some are off their time. Which ones
+    // depends on where the pieces happen to fall, so five rolls are played that differ in their noise alone. Measured:
+    // 4 to 12 of 38 strokes more than 5 ms off, the furthest 8.0 to 16.5 ms. This holds what there is.
+    let (apart, speed) = (2_400, 1.5);
+    for seed in [1, 2, 3, 4, 5] {
+        let (sound, count) = strokes_of(seed, apart, 500.0, false);
+        let (own, heard) = (rises(&sound), rises(&all(&sound, speed)));
+        let nearest = |found: &[(usize, f64)], to: f64| {
+            let off = found.iter().map(|(n, _)| *n as f64 - to);
+            off.min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                .unwrap_or(f64::MAX)
+        };
+        // For each stroke, how far the nearest rise is from its time, in ms. The count finds a stroke a little before
+        // its first frame, in the recording as in what is heard, and that lead is taken off.
+        let off: Vec<f64> = (1..=count)
+            .map(|stroke| {
+                let begin = (stroke * apart) as f64;
+                let lead = nearest(&own, begin);
+                nearest(&heard, begin / speed + lead).abs() * 1_000.0 / f64::from(RATE)
+            })
+            .collect();
+        let far = off.iter().filter(|ms| **ms > 5.0).count();
+        let furthest = off.iter().copied().fold(0.0, f64::max);
+        assert!(
+            3 * far <= count,
+            "roll {seed}: {far} of {count} strokes are more than 5 ms off"
+        );
+        assert!(
+            furthest < 20.0,
+            "roll {seed}: a stroke is {furthest:.1} ms from its time"
+        );
     }
 }
 
