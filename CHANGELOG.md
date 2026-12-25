@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `meter::level_link`: a level's way from the thread that measures to the
+  thread that shows it, with no lock. `LevelMeter::write_to` hands a
+  `LevelWriter` each channel's peak and RMS, and a `LevelReader` on another
+  thread takes them. No peak is lost and none is given twice: a look gives
+  the highest sample since the look before.
+
 ### Changed
 
 - `Stretch`: a drum hit that has silence before it is now heard on its exact

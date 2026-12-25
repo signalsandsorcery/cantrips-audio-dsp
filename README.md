@@ -173,6 +173,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 - **`Ballistics`:** a display meter's motion over each block's peak and mean square: a peak that falls at a set rate, a
   peak hold, a smoothed RMS and a clip count.
 - **`peak`, `peak_and_mean_square` and `WholeLevel`:** the raw linear numbers of a block or a whole signal, with no sample replaced.
+- **`level_link`:** a level's way from the audio thread to the thread that draws it, with no lock. The peak that the
+  screen reads is the highest sample since it last looked, however many blocks went by.
 
 The tests include most of the EBU's synthetic test signals. EBU's own recordings have not been run, so this makes no claim of
 "EBU Mode" compliance. On eight generated sounds at 44.1 and 48 kHz, loudness, range and true peak were within 0.1 of ffmpeg's

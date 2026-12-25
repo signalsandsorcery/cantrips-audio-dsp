@@ -2,7 +2,7 @@
 
 use cantrips::meter::{
     Ballistics, BallisticsConfig, Coefficients, LevelConfig, LevelMeter, LoudnessMeter,
-    TruePeakMeter, WholeLevel, peak, peak_and_mean_square,
+    TruePeakMeter, WholeLevel, level_link, peak, peak_and_mean_square,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -38,6 +38,7 @@ fn audio_thread_calls_do_not_allocate() {
     let mut level = LevelMeter::new(48_000, 2, LevelConfig::DEFAULT).unwrap();
     let mut true_peak = TruePeakMeter::new(48_000, 2).unwrap();
     let mut loudness = LoudnessMeter::new(48_000, 2).unwrap();
+    let (writer, reader) = level_link();
     let before = CALLS.with(Cell::get);
 
     let results = [
@@ -74,6 +75,20 @@ fn audio_thread_calls_do_not_allocate() {
     whole.add(&sound);
     whole.push(0.5);
     std::hint::black_box((reading, whole.rms(), whole.peak()));
+    // A level on its way to another thread: both ends, with odd numbers and a channel that is not there.
+    level.process(&block).unwrap();
+    level.write_to(&writer);
+    writer.peak(1, f32::NAN);
+    writer.rms(9, 0.5);
+    let linked = [
+        reader.take_peak(0),
+        reader.take_peak_db(1),
+        reader.rms(0),
+        reader.rms_db(1),
+        reader.take_peak(9),
+    ];
+    assert_eq!(linked[0], 0.25);
+    std::hint::black_box(linked);
 
     let after = CALLS.with(Cell::get);
     // The last call has one channel too few, which is an error.

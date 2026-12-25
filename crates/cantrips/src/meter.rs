@@ -16,14 +16,20 @@
 //! - [`Ballistics`]: a display meter's motion over those numbers: a peak that
 //!   falls at a set rate, a peak hold, an exponentially smoothed RMS and a
 //!   clip count.
+//!
+//! A meter is read on the thread that owns it. [`level_link`] carries a level
+//! to another thread, such as the one that draws, with no lock and no peak
+//! lost on the way.
 
 use crate::math::{cosf, exp10, lnf, powf, sinf};
 
 mod ballistics;
 mod block;
+mod link;
 
 pub use ballistics::{Ballistics, BallisticsConfig, Coefficients, Reading};
 pub use block::{WholeLevel, peak, peak_and_mean_square};
+pub use link::{LevelReader, LevelWriter, level_link};
 use std::f64::consts::{LOG10_2, LOG10_E, PI};
 use std::fmt;
 
@@ -269,6 +275,12 @@ impl LevelChannel {
         self.steps[index] = self.lanes.iter().sum();
         self.lanes = [0.0; LANES];
     }
+
+    /// The mean of the squared samples over the RMS window.
+    fn mean_square(&self, steps: &Steps) -> f64 {
+        let energy: f64 = self.steps.iter().take(steps.count).sum();
+        energy / steps.period as f64
+    }
 }
 
 fn add_samples(sums: &mut [f64], peaks: &mut [f32], input: &[f32]) {
@@ -376,8 +388,7 @@ impl LevelMeter {
         self.channels
             .get(channel)
             .map_or(f32::NEG_INFINITY, |channel| {
-                let energy: f64 = channel.steps.iter().take(self.steps.count).sum();
-                power_to_db(energy / self.steps.period as f64) as f32
+                power_to_db(channel.mean_square(&self.steps)) as f32
             })
     }
 
