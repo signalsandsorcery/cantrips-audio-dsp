@@ -228,7 +228,7 @@ fn the_size_of_the_blocks_changes_nothing() {
 #[test]
 fn between_two_threads_every_peak_arrives_once() {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering, fence};
     use std::time::{Duration, Instant};
 
     const SPIKES: usize = 50_000;
@@ -252,6 +252,12 @@ fn between_two_threads_every_peak_arrives_once() {
                 writer.peak(0, spikes as f32);
                 // Lower levels again until the other thread has finished two takes. The second of them began after
                 // the spike was written, so the spike has been taken before the next one is written.
+                //
+                // That "after" is this test's own, not the link's: each thread writes its own number (here the
+                // spike, there the count of takes) and then reads the other's, and without a full fence between
+                // the two both may miss each other (the classic store and load pattern). On x86 the read, change
+                // and write of one number is itself such a fence, on ARM it is not, so the test puts one here.
+                fence(Ordering::SeqCst);
                 let seen = takes.load(Ordering::Acquire);
                 while takes.load(Ordering::Acquire) < seen + 2 {
                     writer.peak(0, 0.25);
@@ -272,6 +278,8 @@ fn between_two_threads_every_peak_arrives_once() {
     while written.load(Ordering::Acquire) == NOT_DONE {
         take(&mut arrived);
         takes.fetch_add(1, Ordering::Release);
+        // The other half of the fence in the writing thread: the next take begins after this count can be seen.
+        fence(Ordering::SeqCst);
     }
     measures.join().unwrap();
     take(&mut arrived);

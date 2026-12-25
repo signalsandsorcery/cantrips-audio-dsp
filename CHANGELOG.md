@@ -1,5 +1,68 @@
 # Changelog
 
+## 0.8.0 (2026-12-25)
+
+### Added
+
+- `rack`: five more effects are ready from `make`, so ten in all:
+  `Kind::Equalizer` (a low shelf at 120 Hz, a bell at 1 kHz and a high
+  shelf at 6 kHz, each -24 to 24 dB, with knobs for the three frequencies
+  and the bell's Q), `Kind::Compressor` (threshold, ratio, attack, release,
+  knee and gain), `Kind::Limiter` (ceiling and release; it looks 5 ms
+  ahead), `Kind::Reverb` (mix, and decay in seconds) and `Kind::Duck`
+  (amount, attack and release). Each is the crate's own effect behind
+  numbered knobs.
+  No sample leaves the limiter above its ceiling. Neither it nor the
+  compressor adds gain of its own: a sound under the ceiling, or under the
+  compressor's knee, comes out bit for bit as it went in (from the limiter
+  5 ms later), and the compressor's Gain knob starts at 0 dB.
+  The compressor's knee is its whole width with the threshold in its
+  middle, 0 to 24 dB, and a higher value is held at 24.
+  With no key, under a silent key and at Amount 0 the duck changes no bit.
+  New, and not judged by ear: the limiter's 5 ms, the duck's numbers, and
+  what the compressor and the reverb keep where they start (a hold of
+  10 ms; damping 0.35 and 10 ms before the room answers).
+- `rack`: a second input. `Rack::process_with_key` hands every effect one
+  more sound, the key, frame for frame with the two sides. It is not
+  changed. `Effect::process_with_key` is what an effect that listens
+  implements; left as it is, it runs `process`, so the effects that do not
+  listen give the same bits with a key and without one.
+- `rack::Effect::delay`: an effect that delays its sound gives the rack the
+  sound that came in, as late as its own. It has a default that does
+  nothing, so an effect that does not delay needs no change.
+
+### Changed
+
+- **Breaking:** `rack::Kind::ALL` is a slice, `&'static [Kind]`, with ten
+  entries, and no longer an array with its length in its type.
+  `for kind in Kind::ALL` now gives references: write
+  `for &kind in Kind::ALL`. It can grow from now on without breaking
+  anything again.
+- `Rack::latency` now counts effects that are switched off too, and bypass
+  keeps the time: an effect that delays lets the sound through as late
+  while it is off, and its fade mixes two sounds that are in step. So the
+  figure changes only when such an effect is put in or taken out. Before,
+  it fell when an effect was bypassed, and nothing made up for the delay.
+  Putting in, moving or taking out an effect that delays while the rack
+  plays also fades over 10 ms between the undelayed sound and the delayed
+  sound, with no silence gap and no jump. When it comes in or arrives at
+  a new place, it first runs unheard for as long as it delays so its
+  buffers hold the sound of now, and then fades in.
+  No effect of 0.7.0 delays, so no sound of 0.7.0 changes: the rack of the
+  first five gives the same bits as before.
+
+### Fixed
+
+- `Stretch`: slowed down, a note that sounds no longer dips before the
+  next note because of that note. What is compared to find a piece's place
+  now ends before the next attack where no candidate reaches it. Notes at
+  A2 stay within 0.6 dB before the next note at 0.5 and 0.75 times the
+  speed, where the worst of sixteen dipped by 9.5 dB. At 0.9 times the
+  speed little changes and faster nothing, and under about 125 Hz a dip of
+  2 to 7 dB before the worst note remains: at E1 at half the speed it is
+  7.3 dB, and was 5.5. A recording that is slowed down does not have the
+  same samples as before.
+
 ## 0.7.0 (2026-12-25)
 
 ### Added
@@ -102,6 +165,37 @@
   samples as before.
 - The module text of `cantrips::stretch` named an author of its method with
   the wrong first letter: it is W. Verhelst and M. Roelands.
+
+### Performance
+
+- `Stretch`: what a call costs, against 0.6.0. These figures were taken
+  after 0.7.0 went out, and its own notes do not have them.
+  `examples/stretch_cost.rs` of 0.7.0 was run on both versions: calls of
+  `process` for a block of 128 frames at 48 kHz, for drum hits over a tone,
+  the same hits over a saw bass and the tone alone, at six speeds from 0.5
+  to 2. Each figure is the median of five runs on an Apple M1 with little
+  else to do (load 1.0 to 1.2). The call that counts for a sound thread is
+  the slow one in which a piece begins: here the p99 call.
+  The dearest of the eighteen rows got cheaper: hits over a saw bass at
+  half the speed, 133 microseconds at 0.6.0 and 99 now, which is 5.0 and
+  3.7 % of the block's time. Hits over a saw bass at the other speeds but 1
+  are a fifth to a third cheaper too.
+  Dearer are all twelve rows over a tone, by 9 to 36 %: the most at half
+  the speed, 65 to 88 microseconds with hits and 65 to 83 without. Hits
+  over a saw bass at speed 1 are dearer by a half, 52 to 81 microseconds.
+  The p99 call of every row of 0.7.0 is under 4 % of the block's time.
+  The usual call takes 22 microseconds, 0.8 % of the block, and 12 with
+  hits at twice the speed, as it did. Over a saw bass 0.6.0 was shorter
+  there: under 1 microsecond at speeds from 1 up and 12 at 0.7. Why was
+  not looked into.
+  The longest single call of all runs, one among 340 000 for each version,
+  took 2.2 ms at 0.6.0 and 1.6 ms at 0.7.0, more than half a block. The
+  machine was not set up for sound, so that says little about either.
+  Suspected and not measured apart: the search for attacks looks further
+  back than it did, and that is what the rows over a tone pay.
+- `cantrips-synth`: the oscillator, the filter, the envelope and an
+  `Instrument` of 1 and of 16 voices cost what they did before, each
+  within 7 %, in the same run. `tests/speed.rs` measures them.
 
 ### Known limits
 

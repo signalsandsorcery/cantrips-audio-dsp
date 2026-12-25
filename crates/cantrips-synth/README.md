@@ -104,6 +104,17 @@ write your voice with `tick` and read it like the idea: `filter.tick(osc.tick(no
 A setter that gets the values it already has returns after a comparison, so a voice may call `filter.set` and
 `env.set` at every sample.
 
+A drum is a voice like yours: give it to an `Instrument` with its table, or make one hit of it before audio starts.
+
+```rust
+use cantrips_synth::{Kick, Note, render};
+
+let mut kick = Kick::new(48_000);
+let note = Note { key: 36.0, velocity: 1.0, held: 0.0, most: 2.0 }; // not held: a drum rings out by itself
+let [left, _right] = render(&mut kick, 48_000, note, &[]); // no values: every control at its default
+assert_eq!(left.last(), Some(&0.0));
+```
+
 ## The frame
 
 `Instrument` is given your table, a number of voices and a function that makes one voice.
@@ -237,8 +248,9 @@ The cost of one voice has not been measured on a quiet machine yet. `tests/speed
 ## What is not done, and not proven
 
 - No ear has judged any of it. Every figure above is a measurement of numbers.
-- Tested at 44.1 and 48 kHz only. Rates from 8 to 192 kHz are accepted; the instrument refuses others. A part
-  used alone trusts its rate and brings another into that range.
+- The parts and the instrument are tested at 44.1 and 48 kHz only, the drums and `render` at 96 kHz too, and the
+  click from 8 to 192 kHz. Rates from 8 to 192 kHz are accepted; the instrument refuses others. A part used alone
+  trusts its rate and brings another into that range.
 - The filter's cutoff is exact, but near half the sample rate its curve is squeezed, as with every filter of this
   kind. It does not distort, and a resonance of 20 does not make it sing by itself.
 - The oscillator has no hard sync, no frequency modulation at audio speed and no wavetables. A pitch that changes

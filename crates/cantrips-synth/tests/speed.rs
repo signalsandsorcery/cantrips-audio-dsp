@@ -13,7 +13,9 @@ mod util;
 use std::hint::black_box;
 use std::time::Instant;
 
-use cantrips_synth::{Envelope, Filter, NoteId, Oscillator, Shape};
+use cantrips_synth::{
+    Envelope, Filter, Hat, Instrument, Kick, NoteId, Oscillator, Param, Shape, Snare, Voice,
+};
 use util::{CUTOFF, SHAPE, classic};
 
 const RATE: u32 = 48_000;
@@ -45,6 +47,22 @@ fn load() -> String {
         .output()
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
         .unwrap_or_else(|_| "load unknown".into())
+}
+
+/// One drum, struck again every 47 blocks (125 ms), so that most blocks hold its ring and some hold its start.
+fn drum_ns<V: Voice>(table: &[Param], make: impl FnMut(usize) -> V) -> f64 {
+    let mut drum = Instrument::new(RATE, table, 1, make).expect("48 kHz is in range");
+    let mut right = [0.0f32; BLOCK];
+    let (mut hits, mut wait) = (0u64, 0u32);
+    median_ns(|block| {
+        if wait == 0 {
+            drum.note_on(NoteId(hits), 40.0, 1.0, 0);
+            hits += 1;
+            wait = 47;
+        }
+        wait -= 1;
+        drum.process(block, &mut right);
+    })
 }
 
 #[test]
@@ -119,6 +137,18 @@ fn cost() {
         });
         println!(
             "instrument, {what}, cutoff and shape always moving: {ns:.1} ns per sample ({:.2} % of one core)",
+            ns * 48_000.0 / 1e7
+        );
+    }
+
+    let drums = [
+        ("kick", drum_ns(&Kick::TABLE, |_| Kick::new(RATE))),
+        ("snare", drum_ns(&Snare::TABLE, |n| Snare::new(RATE, n))),
+        ("hat", drum_ns(&Hat::TABLE, |n| Hat::new(RATE, n))),
+    ];
+    for (name, ns) in drums {
+        println!(
+            "{name}, a hit every 125 ms: {ns:.1} ns per sample ({:.2} % of one core at 48 kHz)",
             ns * 48_000.0 / 1e7
         );
     }

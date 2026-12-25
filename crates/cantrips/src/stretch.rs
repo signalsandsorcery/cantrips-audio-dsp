@@ -41,6 +41,10 @@
 //! and then stays ahead. No hit is missing. Sped up to twice the speed, a roll with a hit every 30 ms loses hits. The
 //! limits below have the figures.
 //!
+//! What would have followed the piece that plays can reach past the next attack. Where it does, and no candidate
+//! reaches that attack, only what lies before it is compared: the note that sounds says where the piece is laid, and
+//! not the one that is to come.
+//!
 //! An attack is a place where the sound's change from frame to frame gets six times stronger, from the 10 ms before it
 //! to the 2 ms after it, and three times stronger than the strongest 2 ms in the 25 ms before it. The second part is
 //! for waves with an edge in every turn, such as a saw bass, and for tones that beat: what comes again within 25 ms is
@@ -104,12 +108,15 @@
 //!   1.5 times the speed, and a sine by 0.5 to 1.2 dB. No partial is lost: averaged over time the first three are
 //!   0.1 to 1.2 dB down. At A1, 55 Hz, the dips are under 1 dB, and from C2, 65 Hz, up there are none.
 //! - Before a new note the one that sounds can dip. Plucked saw notes, 750 ms apart, were measured from E1 to A2 at
-//!   five speeds: in the 120 to 20 ms before the next note the level was 0.3 to 6 dB under the recording's for the
-//!   middle one of sixteen notes and 2 to 10 dB for the worst. At A2 a dip lasts about 15 ms and lies 16 to 90 ms
+//!   five speeds: in the 120 to 20 ms before the next note the level was 0.3 to 3 dB under the recording's for the
+//!   middle one of sixteen notes and 0.5 to 9 dB for the worst. At A2 a dip lasts about 15 ms and lies 16 to 35 ms
 //!   before the new note. It has two causes. What is compared to find a piece's place reaches 35 ms ahead: a new
 //!   note in there is louder than the one that sounds and says alone where the piece is laid, and the note that
-//!   sounds meets itself out of step. And a piece towards an attack is laid within 4 ms of the exact place: under
-//!   about 125 Hz that is less than one turn of the note, and there may be no place that agrees.
+//!   sounds meets itself out of step. That is mended only where no candidate reaches the new note, which happens
+//!   when the sound is slowed down: at 0.5 and 0.75 times the speed notes at A2 stay within 0.6 dB. At 0.9 times
+//!   the speed and faster the worst note at A2 still dips by 7 to 9 dB. And a piece towards an attack is laid
+//!   within 4 ms of the exact place: under about 125 Hz that is less than one turn of the note, and there may be
+//!   no place that agrees.
 //!   `examples/stretch_run_up.rs` and `examples/stretch_bass.rs` measure it.
 //! - A flam keeps its own gap. Two strokes 15 or 25 ms apart are closer than a piece is long: slowed down, they stay as
 //!   far apart as they are in the recording, and the pair as a whole is at its time. Many will want exactly that; who
@@ -269,6 +276,8 @@ struct Search {
     around: Vec<f32>,
     /// Room for the other side while two are read as one.
     side: Vec<f32>,
+    /// How many frames of them are compared: all, or those before an attack that is to come.
+    compared: usize,
     /// The place of the first candidate, and how many there are.
     first: i64,
     count: usize,
@@ -283,12 +292,13 @@ struct Search {
 impl Search {
     /// Compare up to candidate `until`.
     fn go_on(&mut self, until: usize) {
-        let length = self.wanted.len();
+        let length = self.compared;
         while self.done < until.min(self.count) {
             let at = self.done;
             let heard = &self.around[at..at + length];
             if self.energy > SILENCE * length as f64 {
-                let fit = f64::from(sum_of_products(&self.wanted, heard)) / self.energy.sqrt();
+                let fit =
+                    f64::from(sum_of_products(&self.wanted[..length], heard)) / self.energy.sqrt();
                 if fit > self.fit {
                     (self.fit, self.best) = (fit, self.first + at as i64);
                 }
@@ -497,6 +507,7 @@ impl Stretch {
                 wanted: room(2 * half),
                 around: room(2 * half + 2 * reach + 1),
                 side: room(2 * half + 2 * reach + 1),
+                compared: 2 * half,
                 first: 0,
                 count: 0,
                 done: 0,
@@ -847,13 +858,14 @@ impl Stretch {
         // An attack is heard once, whole, and at its time. For that, pieces have to be laid towards it before the one that
         // plays would come to it, and early enough to have faded in.
         let ahead = wanted + (2.0 * half as f64 * self.pace.max(1.0)) as i64 + reach;
-        let (mut heard, mut now, mut next) = (None, false, None);
+        let (mut heard, mut now) = (None, false);
         // Slowed down, a piece towards an attack begins before the place that the speed asks for, by more the further
         // ahead the attack is. An attack that was heard may lie there, so the search for attacks reaches back as far.
         let back = ((ahead - wanted) as f64 * (1.0 / self.pace - 1.0)).max(0.0) as i64;
+        // And as far ahead as what is compared reaches: see `ends` below.
         let look = (
             (wanted - reach - 2 * settled - back).min(same - settled),
-            ahead.max(same + half),
+            ahead.max(same + 2 * half),
         );
         // Sped up, there is less room between attacks than a whole fade on each side of a cut takes: with attacks 40 ms
         // apart the pieces fell behind their place, and the sound was slower than asked. So an attack may then lie in
@@ -870,16 +882,20 @@ impl Stretch {
         };
         // The last attack that was heard lies in what fades out, and is let go by.
         let mut eased = false;
+        // The first attack past the frames that fade out.
+        let mut ends = None;
         self.attacks.find(sound, self.path, look, |attack| {
             if attack < same - settled + early {
                 heard = Some(attack);
                 eased = attack >= same - settled;
             } else if attack < same + half {
                 now = true;
-            } else if next.is_none() && attack < ahead {
-                next = Some(attack);
+            } else {
+                ends = ends.or(Some(attack));
             }
         });
+        // A piece is laid towards it if it is near enough. Further off it is only where the comparison may end.
+        let next = ends.filter(|attack| *attack < ahead);
         // Where a piece has to begin for the next attack to fall on its exact time.
         let mut exact = None;
         let (first, count) = if now {
@@ -928,12 +944,23 @@ impl Stretch {
             &mut search.wanted,
             &mut search.side,
         );
-        let long = search.wanted.len();
+        // Only what lies before the next attack is compared, in what would have followed and in every candidate. Past
+        // it the new note sounds, mostly louder than the one that is heard now. Compared too, it alone would say where
+        // the piece is laid, and the note that is heard would meet itself out of step and drop for a moment.
+        let whole = search.wanted.len() as i64;
+        let long = match ends {
+            // Only where no candidate reaches the attack: a candidate that has it too is compared as before.
+            Some(attack) if count > 1 && first + count - 1 + whole <= attack => {
+                (attack - same).min(whole) as usize
+            }
+            _ => whole as usize,
+        };
+        search.compared = long;
         let around = &mut search.around[..long + search.count];
         both(sound, self.path, search.first, around, &mut search.side);
         let energy = |x: &[f32]| x.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>();
         search.energy = energy(&around[..long]);
-        if energy(&search.wanted) < SILENCE * long as f64 {
+        if energy(&search.wanted[..long]) < SILENCE * long as f64 {
             // After silence any place is as good as the right one.
             search.done = search.count;
         }

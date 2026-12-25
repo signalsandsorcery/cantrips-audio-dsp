@@ -1006,6 +1006,115 @@ fn a_tone_before_a_hit_keeps_its_level() {
     }
 }
 
+/// The level over one period of `frames`, for every frame that a period can begin on.
+fn levels(x: &[f32], frames: usize) -> Vec<f64> {
+    let squares: Vec<f64> = x.iter().map(|x| f64::from(*x).powi(2)).collect();
+    let mut sum: f64 = squares[..frames].iter().sum();
+    let mut levels = Vec::with_capacity(x.len() - frames);
+    for n in 0..x.len() - frames {
+        levels.push((sum.max(0.0) / frames as f64).sqrt());
+        sum += squares[n + frames] - squares[n];
+    }
+    levels
+}
+
+#[test]
+fn slowed_down_a_note_keeps_its_level_before_the_next_note() {
+    // Notes at 110 Hz that die away, one every 750 ms. What would have followed the piece that plays reaches into the
+    // next note, which is louder. Compared as a whole, that note alone said where the next piece was laid: the note
+    // that sounded met itself out of step, and its level fell by 5 to 9 dB for 15 ms. The saw's ninth note is one
+    // where the next attack is not yet looked for and still lies in what is compared.
+    const TURN: usize = 436;
+    const EVERY: usize = 36_000;
+    let wave = |partials: usize| -> Vec<f64> {
+        (0..TURN)
+            .map(|n| {
+                let turn = TAU * n as f64 / TURN as f64;
+                let sum: f64 = (1..=partials)
+                    .map(|k| (k as f64 * turn).sin() / k as f64)
+                    .sum();
+                0.3 * sum
+            })
+            .collect()
+    };
+    for (name, partials, speed, notes) in [("sine", 1, 0.5, 4), ("saw", 54, 0.75, 10)] {
+        let turn = wave(partials);
+        let sound: Vec<f32> = (0..(notes + 1) * EVERY)
+            .map(|n| {
+                let since = (n % EVERY) as f64 / f64::from(RATE);
+                (turn[(n % EVERY) % TURN] * (-since / 0.25).exp()) as f32
+            })
+            .collect();
+        let heard = all(&sound, speed);
+        let (heard, recorded) = (levels(&heard, TURN), levels(&sound, TURN));
+        let mut least = f64::INFINITY;
+        for note in 1..=notes {
+            let attack = note * EVERY;
+            let due = attack as f64 / speed;
+            // A period that is looked at ends 5 ms before the note is due, for it may come 4 ms early. The period it
+            // is compared with ends 1 ms before that note in the recording, and so holds nothing of it.
+            let last =
+                (due as usize - 240 - TURN).min(((attack - 48 - TURN) as f64 / speed) as usize);
+            for n in due as usize - 7_200..last {
+                let off = 20.0 * (heard[n] / recorded[(n as f64 * speed) as usize]).log10();
+                least = least.min(off);
+            }
+        }
+        println!("{name} at {speed}: at least {least:+.2} dB of its level before the next note");
+        assert!(
+            least > -1.0,
+            "{name} at {speed}: {least:+.2} dB before a next note"
+        );
+    }
+}
+
+#[test]
+fn slowed_down_hits_over_a_tone_are_not_early_on_the_whole() {
+    // A piece is laid towards the next attack only when that attack is near enough to fall inside it. An attack
+    // further off is only where the comparison ends. Aimed at from too far, the pieces lie early, and so do the
+    // clicks: by 1.5 ms on the whole, over this tone at half the speed.
+    let (mut sum, mut clicks) = (0.0, 0);
+    for apart in [4_080, 4_560, 5_040, 5_520, 6_000, 6_480, 6_960] {
+        let alone = clicks_every(apart);
+        let begins: Vec<usize> = (1..alone.len() / apart - 1)
+            .map(|click| click * apart)
+            .collect();
+        let side: Vec<f32> = (0..alone.len())
+            .map(|n| alone[n] + (0.2 * (TAU * 220.0 * n as f64 / f64::from(RATE)).sin()) as f32)
+            .collect();
+        let placed = stretch_hits::place(&side, 0.5);
+        let found = placed.count(&alone, &begins);
+        assert_eq!((found.missing, found.twice), (0, 0), "{apart} apart");
+        for hit in placed.hits(&alone, &begins) {
+            sum += hit.ms().unwrap();
+            clicks += 1;
+        }
+    }
+    let mean = sum / f64::from(clicks);
+    println!(
+        "{clicks} clicks over a tone at half the speed are {mean:+.2} ms from their time on the whole"
+    );
+    assert!(mean.abs() < 0.75, "{mean:+.2} ms on the whole");
+}
+
+#[test]
+fn sped_up_a_stroke_in_a_roll_keeps_its_level() {
+    // Where a candidate holds the next attack, the whole of it is compared, attack and all: the attack says where
+    // the piece goes, and it meets itself in the piece that plays. Compared only up to the attack, the piece is laid
+    // by what sounds before, a fade falls on the attack, and the stroke loses 3 dB of its first frames.
+    let (apart, speed) = (1_920, 1.5);
+    let mut softest = 0.0f64;
+    for seed in [1, 2, 3, 4, 5] {
+        let (sound, count) = strokes_of(seed, apart, 400.0, false);
+        let begins: Vec<usize> = (1..=count).map(|stroke| stroke * apart).collect();
+        let found = stretch_hits::place(&sound, speed).count(&sound, &begins);
+        assert_eq!((found.missing, found.twice), (0, 0), "roll {seed}");
+        softest = softest.min(found.softest);
+    }
+    println!("strokes 40 ms apart at {speed}: the softest has {softest:+.1} dB of its level");
+    assert!(softest > -2.3, "{softest:+.1} dB of a stroke");
+}
+
 #[test]
 fn another_pitch_is_exact_and_the_length_stays() {
     let sound = sine(440.0, 48_000);
