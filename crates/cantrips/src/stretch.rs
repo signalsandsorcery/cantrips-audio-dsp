@@ -80,6 +80,16 @@
 //!   with a stroke every 30 to 40 ms, which is the same thing to the search: a pulse 33 times a second. A square wave
 //!   has two edges in a turn and is safe an octave lower. From E1 up, clicks, drums and kicks over a saw, a square and
 //!   two saws through a low-pass keep their time, and so do clicks over a chord of plain tones.
+//! - A low note that sounds on does not keep its level. One turn of the low E of a bass, 41 Hz, is 24 ms long, and a
+//!   piece's place is looked for within 16 ms: often no place there agrees, two pieces meet out of step, and for a
+//!   moment the note is quieter. A saw at E1 dips by 1.2 to 3.6 dB, 7 to 50 times a second, from half the speed to
+//!   1.5 times the speed, and a sine by 0.5 to 1.2 dB. No partial is lost: averaged over time the first three are
+//!   0.1 to 1.2 dB down. At A1, 55 Hz, the dips are under 1 dB, and from C2, 65 Hz, up there are none.
+//! - Before a new note the one that sounds can dip. Plucked saw notes, 750 ms apart, were measured from E1 to A2 at
+//!   five speeds: in the 120 to 20 ms before the next note the level was 0.3 to 6 dB under the recording's for the
+//!   middle one of sixteen notes and 2 to 10 dB for the worst, and 19 dB for every note at E1 at half the speed.
+//!   There the pieces are laid for the attack that comes and not for the note that sounds. Why it is that deep was
+//!   not looked into. `examples/stretch_bass.rs` measures it.
 //! - A flam keeps its own gap. Two strokes 15 or 25 ms apart are closer than a piece is long: slowed down, they stay as
 //!   far apart as they are in the recording, and the pair as a whole is at its time. Many will want exactly that; who
 //!   wants the gap stretched too does not get it. Over a bass, at half the speed, a third to more than half of such

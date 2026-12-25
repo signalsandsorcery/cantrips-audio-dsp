@@ -102,6 +102,15 @@
   lost or heard twice.
 - `Stretch`: a hit less than 25 ms after another one is an attack only if
   it is three times as strong, about 5 dB.
+- `Stretch`: a low note that sounds on does not keep its level. A saw at
+  E1 (41 Hz) dips by 1.2 to 3.6 dB, 7 to 50 times a second, from half the
+  speed to 1.5 times the speed. No partial is lost. At A1 the dips are
+  under 1 dB, and from C2 up there are none.
+- `Stretch`: before a new note the one that sounds can dip: for plucked
+  saw notes from E1 to A2 by 2 to 10 dB at the worst of sixteen notes, in
+  the 120 to 20 ms before the next note, and by 19 dB at E1 at half the
+  speed. `cargo run --release -p cantrips --example stretch_bass` measures
+  both.
 - `cantrips-synth`: the click and the three drums are new sounds that
   nobody has judged by ear. The hat's largest sample is about 1.3 dB higher
   at 96 000 Hz than at 48 000 Hz, at the same loudness, and its squares are
