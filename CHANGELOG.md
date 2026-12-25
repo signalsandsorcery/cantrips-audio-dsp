@@ -18,6 +18,22 @@
   yet.
 - `math::sinf_everywhere`: the sine that is the same on every platform,
   whatever the feature says, for what is made once before audio starts.
+- `cantrips-synth`: three drums, each a voice with a table of controls.
+  `Kick` is a sine whose pitch falls to its tune, with the knock of a
+  beater. `Snare` is the two tones of its skins and noise for the wires,
+  which lasts twice as long as the tones. `Hat` is noise from a high band,
+  or six square waves that are out of tune with each other, or a mix. At
+  their defaults and full velocity each has its largest sample at about
+  half of full level: the kick exactly, the snare and the hat in the middle
+  of many hits, since their noise differs from hit to hit. The sounds are
+  new and have not been judged by ear yet.
+- `cantrips-synth`: `render` plays one note of any voice into two buffers
+  before audio starts, for a drum machine or a demo that plays its sounds
+  from memory. The samples are those an `Instrument` gives for the note. The
+  last one is always exactly 0: a sound that is cut at a length is faded
+  out over its last 5 ms.
+- `math::PORTABLE` says whether the maths is the pinned portable one, so
+  that a test of written-down bits can run where they hold.
 
 ### Changed
 

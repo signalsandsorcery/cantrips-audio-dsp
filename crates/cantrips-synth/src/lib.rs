@@ -13,6 +13,9 @@
 //! - [`hz`] and [`ratio`]: from keys and semitones to frequencies.
 //! - [`Click`]: the three sounds of a metronome, made once.
 //!
+//! Three voices are written already, each a drum: [`Kick`], [`Snare`] and [`Hat`]. And [`render`] plays one note
+//! of any voice into a buffer before audio starts, for a sound that is then played from memory.
+//!
 //! The frame turns one [`Voice`], written by you, into an [`Instrument`]:
 //!
 //! - chords of up to 16 notes, or one voice with glide ([`Mode`]);
@@ -31,13 +34,18 @@
 #![warn(missing_docs)]
 
 mod click;
+mod drum;
 mod envelope;
 mod glide;
+mod hat;
 mod instrument;
+mod kick;
 mod noise;
 mod oscillator;
 mod param;
 mod pitch;
+mod render;
+mod snare;
 
 pub use cantrips::filter::{Filter, FilterMode};
 pub use cantrips::lfo::{Lfo, LfoShape};
@@ -45,11 +53,15 @@ pub use cantrips::sampler::NoteId;
 pub use click::{Click, Stress};
 pub use envelope::Envelope;
 pub use glide::Glide;
+pub use hat::Hat;
 pub use instrument::{Instrument, InstrumentError, Mode, Playing, Voice};
+pub use kick::Kick;
 pub use noise::Noise;
 pub use oscillator::{Oscillator, Shape};
 pub use param::{Curve, Param, Params, Unit};
 pub use pitch::{hz, ratio};
+pub use render::{LONGEST, Note, render};
+pub use snare::Snare;
 
 /// The lowest and the highest sample rate. [`Instrument`] refuses others. The parts trust the rate they are given
 /// and bring another into this range, so that they cannot fail.

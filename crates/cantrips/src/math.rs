@@ -14,6 +14,17 @@ mod source;
 #[path = "math/system.rs"]
 mod source;
 
+/// True when the functions here are the pinned portable ones: with the feature `portable-math`, and always on a
+/// platform other than macOS, Linux and Windows. Then they give the same bits wherever the code runs.
+pub const PORTABLE: bool = cfg!(any(
+    feature = "portable-math",
+    not(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    ))
+));
+
 macro_rules! functions {
     ($($(#[$doc:meta])* $name:ident($($x:ident),+; $t:ty);)+) => {$(
         $(#[$doc])*

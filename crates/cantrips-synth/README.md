@@ -98,6 +98,8 @@ write your voice with `tick` and read it like the idea: `filter.tick(osc.tick(no
 | `hz(key)`, `ratio(semitones)` | A key number as a frequency, a number of semitones as a factor. | |
 | `Param`, `Params` | A table of controls (id, name, range, unit, curve, default) and their smoothed values. | |
 | `Click` | The three sounds of a metronome, 25 ms each: for the first beat of a bar, for the first beat of a group in it, and for the others. Made once at a sample rate, the same bits on every platform; you add them into your output on the beat. New, and not judged by ear yet. | the sample rate |
+| `Kick`, `Snare`, `Hat` | Three voices that are written already, each a drum: a bass drum (a sine whose pitch falls, and the beater's knock), a snare (the two tones of its skins, and noise for the wires) and a hi-hat (noise, or six squares out of tune, from a high band). At their defaults and full velocity each has its largest sample at about half of full level. New, and not judged by ear yet. | each has a table of its own: `Kick::TABLE` and so on |
+| `render` | One note of any voice as samples, made before audio starts, for a sound that is then played from memory. They are the samples an instrument gives for that note, and the last one is always exactly 0. | a `Note`: key, velocity, how long it is held, and the most seconds |
 
 A setter that gets the values it already has returns after a comparison, so a voice may call `filter.set` and
 `env.set` at every sample.
