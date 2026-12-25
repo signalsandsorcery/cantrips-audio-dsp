@@ -9,10 +9,15 @@
   `LevelWriter` each channel's peak and RMS, and a `LevelReader` on another
   thread takes them. No peak is lost and none is given twice: a look gives
   the highest sample since the look before.
-- `cantrips-synth`: `Click`, the two sounds of a metronome. A tone of 25 ms
-  for the first beat of a bar and one an octave lower for the other beats,
-  made once at a sample rate. Each begins and ends on a sample that is
-  exactly 0. The sound is new and has not been judged by ear yet.
+- `cantrips-synth`: `Click`, the three sounds of a metronome: a tone of
+  25 ms for the first beat of a bar, one for the first beat of a group
+  inside it (the fourth eighth of a 6/8 bar), and one for the other beats.
+  They are made once at a sample rate and are the same bits on every
+  platform, with or without `portable-math`. Each begins and ends on a
+  sample that is exactly 0. The sound is new and has not been judged by ear
+  yet.
+- `math::sinf_everywhere`: the sine that is the same on every platform,
+  whatever the feature says, for what is made once before audio starts.
 
 ### Changed
 

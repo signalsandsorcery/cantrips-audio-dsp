@@ -3,18 +3,16 @@
 
 mod util;
 
-use cantrips_synth::Click;
+use cantrips_synth::{Click, Stress};
 use util::{fingerprint, max_step, peak};
 
 /// From the lowest rate a part works at to the highest.
 const RATES: [u32; 6] = [8_000, 22_050, 44_100, 48_000, 96_000, 192_000];
 
-/// Both clicks with their pitch and their level.
-fn both(click: &Click) -> [(&[f32], f32, f32); 2] {
-    [
-        (click.accent(), Click::ACCENT_HZ, Click::ACCENT_LEVEL),
-        (click.beat(), Click::BEAT_HZ, Click::BEAT_LEVEL),
-    ]
+/// The three clicks, each with its pitch and its level.
+fn all(click: &Click) -> [(&[f32], f32, f32); 3] {
+    let sounds = [click.bar(), click.group(), click.beat()];
+    [0, 1, 2].map(|n| (sounds[n], Click::HZ[n], Click::LEVELS[n]))
 }
 
 /// How often the wave goes up through zero.
@@ -33,11 +31,12 @@ fn energy(sound: &[f32]) -> f64 {
 fn a_click_is_25_ms_long_and_begins_and_ends_on_exact_silence() {
     for rate in RATES {
         let click = Click::new(rate);
-        for (sound, hz, _) in both(&click) {
+        for (sound, hz, _) in all(&click) {
             assert_eq!(sound.len(), rate as usize * 25 / 1_000, "{hz} Hz at {rate}");
             assert_eq!(sound[0], 0.0, "{hz} Hz at {rate}");
             assert_eq!(sound[sound.len() - 1], 0.0, "{hz} Hz at {rate}");
-            assert!(sound[1] != 0.0 && sound[sound.len() / 2] != 0.0);
+            // A sample can fall on a place where the wave is at 0, so a few are looked at.
+            assert!(sound[1] != 0.0 && peak(&sound[sound.len() / 2..][..4]) > 0.0);
         }
     }
 }
@@ -46,7 +45,7 @@ fn a_click_is_25_ms_long_and_begins_and_ends_on_exact_silence() {
 fn every_sample_is_a_number_and_the_largest_is_the_level() {
     for rate in RATES {
         let click = Click::new(rate);
-        for (sound, hz, level) in both(&click) {
+        for (sound, hz, level) in all(&click) {
             assert!(sound.iter().all(|x| x.is_finite()));
             let largest = peak(sound);
             assert!(
@@ -55,16 +54,18 @@ fn every_sample_is_a_number_and_the_largest_is_the_level() {
             );
         }
     }
-    const { assert!(Click::ACCENT_LEVEL > Click::BEAT_LEVEL) }
+    // The bar is the loudest and a plain beat the softest.
+    const { assert!(Click::LEVELS[0] > Click::LEVELS[1] && Click::LEVELS[1] > Click::LEVELS[2]) }
 }
 
 #[test]
-fn the_accent_is_an_octave_above_the_beat() {
-    const { assert!(Click::ACCENT_HZ == 2.0 * Click::BEAT_HZ) }
+fn the_bar_is_an_octave_above_the_beat_and_a_group_a_fifth() {
+    const { assert!(Click::HZ[0] == 2.0 * Click::HZ[2] && Click::HZ[1] == 1.5 * Click::HZ[2]) }
     for rate in RATES {
         let click = Click::new(rate);
-        // 25 ms of 1 760 Hz are 44 turns, and of 880 Hz 22.
-        assert_eq!(turns(click.accent()), 44, "at {rate}");
+        // 25 ms of 1 760 Hz are 44 turns, of 1 320 Hz 33 and of 880 Hz 22.
+        assert_eq!(turns(click.bar()), 44, "at {rate}");
+        assert_eq!(turns(click.group()), 33, "at {rate}");
         assert_eq!(turns(click.beat()), 22, "at {rate}");
     }
 }
@@ -74,7 +75,7 @@ fn it_rises_for_a_millisecond() {
     for rate in RATES {
         let click = Click::new(rate);
         let rise = rate as usize / 1_000;
-        for (sound, hz, level) in both(&click) {
+        for (sound, hz, level) in all(&click) {
             // The largest sample of the wave before it is brought to its level is at least 0.7, so nothing in the
             // rise is above the level over 0.7, times how far the rise has come.
             for (frame, sample) in sound.iter().enumerate().take(rise) {
@@ -95,7 +96,7 @@ fn it_rises_for_a_millisecond() {
 fn it_falls_fast_and_without_a_step() {
     for rate in RATES {
         let click = Click::new(rate);
-        for (sound, hz, level) in both(&click) {
+        for (sound, hz, level) in all(&click) {
             // The cube of the time that is left: the second half holds under a hundredth of the energy. With a
             // straight fall it would be an eighth.
             let half = sound.len() / 2;
@@ -120,7 +121,7 @@ fn it_is_the_same_sound_at_every_rate() {
     let at_48k = Click::new(48_000);
     for rate in RATES {
         let click = Click::new(rate);
-        for ((sound, hz, _), (reference, _, _)) in both(&click).into_iter().zip(both(&at_48k)) {
+        for ((sound, hz, _), (reference, _, _)) in all(&click).into_iter().zip(all(&at_48k)) {
             // The energy of a second of it. At 8 000 Hz the higher tone has few samples in a turn, so its largest
             // sample is found less exactly.
             let ratio = energy(sound) / f64::from(rate) / (energy(reference) / 48_000.0);
@@ -139,35 +140,34 @@ fn it_is_made_alike_each_time_and_a_rate_out_of_range_is_brought_into_it() {
     assert_eq!(Click::new(u32::MAX), Click::new(192_000));
 }
 
-/// A program that plays this click must not get another one under it. With the feature `portable-math` the click is
-/// made with the same arithmetic on every platform, so its bits can be written down. Run it with
-/// `cargo test -p cantrips-synth --features portable-math --test click`.
+/// A program that plays this click must not get another one under it, on any platform. The click is made with the
+/// same arithmetic everywhere, with or without the feature `portable-math`, so its bits can be written down.
 ///
 /// If this fails, the click has changed. Do not write down a new number unless the change of sound is meant and
 /// announced in the CHANGELOG.
-#[cfg(feature = "portable-math")]
 #[test]
 fn the_click_is_the_one_that_was_written_down() {
     let bits = |rate: u32| {
         let click = Click::new(rate);
-        (fingerprint(click.accent()), fingerprint(click.beat()))
+        [click.bar(), click.group(), click.beat()].map(fingerprint)
     };
     assert_eq!(
         bits(44_100),
-        (0x770849941162ee5e, 0x55b40fbce61e61c9),
+        [0x620a2f42973a42ed, 0x2d8b4416a09c020d, 0x89f9b51e78748f1a,],
         "at 44 100 Hz"
     );
     assert_eq!(
         bits(48_000),
-        (0x3a33418d83272150, 0x0c4c4e1383d54798),
+        [0xc690fcd7ff993862, 0xe440f9002427993a, 0x02533b4dca89f263,],
         "at 48 000 Hz"
     );
 }
 
 #[test]
-fn of_gives_the_one_or_the_other() {
+fn of_gives_the_sound_for_a_stress() {
     let click = Click::new(48_000);
-    assert_eq!(click.of(true), click.accent());
-    assert_eq!(click.of(false), click.beat());
-    assert_ne!(click.accent(), click.beat());
+    assert_eq!(click.of(Stress::Bar), click.bar());
+    assert_eq!(click.of(Stress::Group), click.group());
+    assert_eq!(click.of(Stress::Beat), click.beat());
+    assert!(click.bar() != click.group() && click.group() != click.beat());
 }

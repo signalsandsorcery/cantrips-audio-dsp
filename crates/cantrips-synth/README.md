@@ -97,7 +97,7 @@ write your voice with `tick` and read it like the idea: `filter.tick(osc.tick(no
 | `Glide` | A value that moves to its target in a set time. | the time |
 | `hz(key)`, `ratio(semitones)` | A key number as a frequency, a number of semitones as a factor. | |
 | `Param`, `Params` | A table of controls (id, name, range, unit, curve, default) and their smoothed values. | |
-| `Click` | The two sounds of a metronome, 25 ms each: one for the first beat of a bar, one for the others. Made once at a sample rate; you add them into your output on the beat. New, and not judged by ear yet. | the sample rate |
+| `Click` | The three sounds of a metronome, 25 ms each: for the first beat of a bar, for the first beat of a group in it, and for the others. Made once at a sample rate, the same bits on every platform; you add them into your output on the beat. New, and not judged by ear yet. | the sample rate |
 
 A setter that gets the values it already has returns after a comparison, so a voice may call `filter.set` and
 `env.set` at every sample.

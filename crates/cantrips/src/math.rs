@@ -47,3 +47,12 @@ functions! {
     /// `x` to the power `y`, in double precision.
     pow(x, y; f64);
 }
+
+/// The sine of `x` radians from the pinned `libm`, whatever the feature `portable-math` says: the same bits on every
+/// platform. It is for what is made once, before audio starts, and must be the same everywhere. While audio runs,
+/// [`sinf`] is the one to take: it may be the system's, which is faster.
+#[inline]
+#[must_use]
+pub fn sinf_everywhere(x: f32) -> f32 {
+    libm::sinf(x)
+}
