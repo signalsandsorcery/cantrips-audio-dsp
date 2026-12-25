@@ -7,7 +7,7 @@
 Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. Cantrips is one of
 the open-source audio components its apps are built from, and it works on its own in your application.
 
-**Status: [Ready to use](https://signalsandsorcery.com/components/#what-the-status-means).** Version 0.7.0 in this repository, tested automatically on macOS, Windows and Linux and in Chrome, and at work in more than 20 of our [example apps](https://signalsandsorcery.com/examples/). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, a rack of effects, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
+**Status: [Ready to use](https://signalsandsorcery.com/components/#what-the-status-means).** Version 0.8.0 in this repository, tested automatically on macOS, Windows and Linux and in Chrome, and at work in more than 20 of our [example apps](https://signalsandsorcery.com/examples/). The crate includes gain, pan, balance, metering, equalising, drive, compression, limiting, a reverb, a delay, a chorus, a tremolo, a rack of effects, sample playback, clips, joins and a time-stretch. The synth kit, `cantrips-synth` 0.1.0, is a crate of its own.
 
 [Cantrips docs](https://signalsandsorcery.com/components/cantrips-audio-dsp/) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) · [Studio](https://github.com/signalsandsorcery/studio) · [All components](https://signalsandsorcery.com/components/) · [For agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -20,7 +20,7 @@ machine, also install a C linker (`sudo apt install build-essential` on Ubuntu).
 cargo add cantrips
 ```
 
-This page describes version 0.7.0 ([crates.io](https://crates.io/crates/cantrips)). A heading that says "from 0.6.0" and a sentence that says "from 0.7.0" are
+This page describes version 0.8.0 ([crates.io](https://crates.io/crates/cantrips)). A heading that says "from 0.6.0" and a sentence that says "from 0.7.0" are
 about something that 0.5.0 does not have. To follow the main branch instead, which can be ahead of the published version, add
 `--git https://github.com/signalsandsorcery/cantrips-audio-dsp`.
 
@@ -310,7 +310,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   limiter 5 ms later). The compressor has a Gain knob, and it starts at 0 dB.
 - **It says how late it is.** The limiter looks 5 ms ahead, so it delays the sound by 5 ms. `Rack::latency` gives the
   sum in frames. Bypass keeps that time, so the figure changes only when such an effect is put in or taken out.
-- **A second input** (after 0.7.0): `process_with_key` lets every effect hear one more sound, the key, which is not
+- **A second input** (from 0.8.0): `process_with_key` lets every effect hear one more sound, the key, which is not
   changed. The duck listens to it: it turns its sound down while the key is loud, as a bass makes room for a kick.
   The other nine give the same bits with a key and without one. Which sound the key is, your app decides: take it
   after the source's own effects and before its fader. The duck's Amount is what a key at full level takes: a kick

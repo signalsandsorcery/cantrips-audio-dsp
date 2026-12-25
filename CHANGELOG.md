@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-25)
 
 ### Added
 
@@ -43,10 +43,13 @@
   while it is off, and its fade mixes two sounds that are in step. So the
   figure changes only when such an effect is put in or taken out. Before,
   it fell when an effect was bypassed, and nothing made up for the delay.
+  Putting in, moving or taking out an effect that delays while the rack
+  plays also fades over 10 ms between the undelayed sound and the delayed
+  sound, with no silence gap and no jump. When it comes in or arrives at
+  a new place, it first runs unheard for as long as it delays so its
+  buffers hold the sound of now, and then fades in.
   No effect of 0.7.0 delays, so no sound of 0.7.0 changes: the rack of the
   first five gives the same bits as before.
-  Not done: putting the limiter into a rack that plays, or taking it out,
-  moves the sound by 5 ms on one frame, which can click.
 
 ### Fixed
 
