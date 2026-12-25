@@ -1,5 +1,5 @@
-//! What the stretch costs: the time of each call of `process` for a block of 128 frames at 48 kHz, at five speeds, over
-//! two sounds: drum hits over a low tone, and the tone alone.
+//! What the stretch costs: the time of each call of `process` for a block of 128 frames at 48 kHz, at six speeds, over
+//! three sounds: drum hits over a low tone, the same hits over a saw bass, and the tone alone.
 //!
 //! ```text
 //! cargo run --release -p cantrips --example stretch_cost
@@ -15,12 +15,18 @@ const RATE: u32 = 48_000;
 const BLOCK: usize = 128;
 const CALLS: usize = 3_750; // ten seconds of output
 
-/// A tone of 110 Hz, and with `hits` a burst of noise of 30 ms every 125 ms: both sides alike.
-fn sound(frames: usize, hits: bool) -> Vec<f32> {
+/// A tone of 110 Hz, or with `saw` a saw wave of 55 Hz, whose edge in every turn is what the search for attacks has
+/// to tell from a hit. With `hits` a burst of noise of 30 ms every 125 ms. Both sides alike.
+fn sound(frames: usize, hits: bool, saw: bool) -> Vec<f32> {
     let mut noise = 1u32;
     (0..frames)
         .map(|n| {
-            let tone = 0.2 * (std::f64::consts::TAU * 110.0 * n as f64 / f64::from(RATE)).sin();
+            let seconds = n as f64 / f64::from(RATE);
+            let tone = if saw {
+                0.2 * (2.0 * (55.0 * seconds).fract() - 1.0)
+            } else {
+                0.2 * (std::f64::consts::TAU * 110.0 * seconds).sin()
+            };
             noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let hiss = f64::from(noise >> 16) / 32_768.0 - 1.0;
             let since = (n % 6_000) as f64 / f64::from(RATE);
@@ -36,8 +42,12 @@ fn sound(frames: usize, hits: bool) -> Vec<f32> {
 
 fn main() {
     let block_ns = BLOCK as f64 / f64::from(RATE) * 1e9;
-    for (name, hits) in [("hits over a tone", true), ("a tone alone", false)] {
-        let sound = sound(CALLS * BLOCK * 2 + 4 * RATE as usize, hits);
+    for (name, hits, saw) in [
+        ("hits over a tone", true, false),
+        ("hits over a saw bass", true, true),
+        ("a tone alone", false, false),
+    ] {
+        let sound = sound(CALLS * BLOCK * 2 + 4 * RATE as usize, hits, saw);
         for speed in [0.5, 0.7, 1.0, 1.2, 1.5, 2.0] {
             let mut times = Vec::with_capacity(CALLS);
             // Twice: the first pass warms the machine up and is thrown away.
