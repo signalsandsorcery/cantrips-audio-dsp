@@ -182,6 +182,12 @@ fn main() {
                     continue;
                 }
                 let at = (heard - frames as f64 / 2.0).round() as usize;
+                // The period it is compared with ends 1 ms before the next note in the recording. Slowed down it
+                // would else reach into that note, which is louder, and show a dip that is not there.
+                let next = (heard / EVERY as f64).ceil() as usize * EVERY;
+                if at + frames + RATE / 1_000 > next {
+                    continue;
+                }
                 let off = db(level / level_in[at]);
                 if left < 120.0 {
                     let note = (heard / EVERY as f64) as usize - 1;

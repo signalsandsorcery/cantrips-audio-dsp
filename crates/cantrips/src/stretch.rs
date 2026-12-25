@@ -87,9 +87,12 @@
 //!   0.1 to 1.2 dB down. At A1, 55 Hz, the dips are under 1 dB, and from C2, 65 Hz, up there are none.
 //! - Before a new note the one that sounds can dip. Plucked saw notes, 750 ms apart, were measured from E1 to A2 at
 //!   five speeds: in the 120 to 20 ms before the next note the level was 0.3 to 6 dB under the recording's for the
-//!   middle one of sixteen notes and 2 to 10 dB for the worst, and 19 dB for every note at E1 at half the speed.
-//!   There the pieces are laid for the attack that comes and not for the note that sounds. Why it is that deep was
-//!   not looked into. `examples/stretch_bass.rs` measures it.
+//!   middle one of sixteen notes and 2 to 10 dB for the worst. At A2 a dip lasts about 15 ms and lies 16 to 90 ms
+//!   before the new note. It has two causes. What is compared to find a piece's place reaches 35 ms ahead: a new
+//!   note in there is louder than the one that sounds and says alone where the piece is laid, and the note that
+//!   sounds meets itself out of step. And a piece towards an attack is laid within 4 ms of the exact place: under
+//!   about 125 Hz that is less than one turn of the note, and there may be no place that agrees.
+//!   `examples/stretch_run_up.rs` and `examples/stretch_bass.rs` measure it.
 //! - A flam keeps its own gap. Two strokes 15 or 25 ms apart are closer than a piece is long: slowed down, they stay as
 //!   far apart as they are in the recording, and the pair as a whole is at its time. Many will want exactly that; who
 //!   wants the gap stretched too does not get it. Over a bass, at half the speed, a third to more than half of such
