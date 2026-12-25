@@ -74,15 +74,17 @@
 //!   speed.
 //! - At twice the speed attacks less than about 60 ms apart are too many for pieces of 35 ms: of 240 clicks 40 ms apart 5
 //!   are lost and 70 are 5 to 8 ms from their time.
-//! - A wave whose edges are more than 25 ms apart is taken for a row of attacks: a saw, or two saws through a low-pass,
-//!   below E1 (41 Hz). Hits over such a note lose their place at every speed: over a saw at C1, 33 Hz, 13 of 28 kicks are
-//!   more than 5 ms from their time at half the speed. A square wave has two edges in a turn and is safe an octave
-//!   lower. From E1 up, clicks, drums and kicks over a saw, a square and two saws through a low-pass keep their time,
-//!   and so do clicks over a chord of plain tones.
-//! - A hit less than 25 ms after another one is an attack only if it is three times as strong, about 5 dB. Two strokes
-//!   15 or 25 ms apart, as in a flam, stay as far apart as they are in the recording when it is slowed down, since they
-//!   are closer than a piece is long; over a bass, at half the speed, a third to more than half of the strokes are lost
-//!   or heard twice.
+//! - Under E1 (41 Hz) a saw bass can still move hits by some milliseconds. Its edges are more than 25 ms apart, and so
+//!   each is taken for an attack: a saw, or two saws through a low-pass. Over a saw at C1, 33 Hz, 13 of 28 kicks are more
+//!   than 5 ms from their time at half the speed, and one is lost. Looking back further would mend it and break a roll
+//!   with a stroke every 30 to 40 ms, which is the same thing to the search: a pulse 33 times a second. A square wave
+//!   has two edges in a turn and is safe an octave lower. From E1 up, clicks, drums and kicks over a saw, a square and
+//!   two saws through a low-pass keep their time, and so do clicks over a chord of plain tones.
+//! - A flam keeps its own gap. Two strokes 15 or 25 ms apart are closer than a piece is long: slowed down, they stay as
+//!   far apart as they are in the recording, and the pair as a whole is at its time. Many will want exactly that; who
+//!   wants the gap stretched too does not get it. Over a bass, at half the speed, a third to more than half of such
+//!   strokes are lost or heard twice.
+//! - A hit less than 25 ms after another one is an attack only if it is three times as strong, about 5 dB.
 //! - A chord under hits is laid by likeness alone, and no place fits three tones at once: for a moment the chord of
 //!   plain tones at 220, 277 and 330 Hz is up to 5 dB quieter, sped up.
 //! - A noise that dies away fast, such as a closed hi-hat, has a tail that gets louder again for a moment when it is slowed
