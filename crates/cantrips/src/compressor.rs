@@ -1130,10 +1130,17 @@ impl Compressor {
     fn update_gated_times(&mut self) {
         let frames_per_ms = f64::from(self.sample_rate) / 1000.0;
         let k = f64::from(self.config.pre_coefficient);
+        // Scale the 48 kHz pre-filter pole so its time constant is invariant across sample rates
+        // (bit-for-bit identical at 48 kHz).
+        let keep = if self.sample_rate == 48_000 || k <= 0.0 || k >= 1.0 {
+            1.0 - k
+        } else {
+            (1.0 - k).powf(48_000.0 / f64::from(self.sample_rate))
+        };
         self.gated.set_times(
             OnePole {
-                keep: 1.0 - k,
-                take: k,
+                keep,
+                take: 1.0 - keep,
             },
             OnePole::reaching_99(f64::from(self.config.attack_ms) * frames_per_ms),
             OnePole::reaching_99(f64::from(self.config.release_ms) * frames_per_ms),
@@ -1695,5 +1702,23 @@ fn apply_gains(samples: &mut [f32], gains: &[f32; CHUNK]) {
         } else {
             scaled
         };
+    }
+}
+
+#[cfg(test)]
+mod sas062_tests {
+    use super::*;
+
+    #[test]
+    fn gated_pre_filter_pole_scales_with_sample_rate() {
+        let cfg = CompressorConfig::default();
+        let c48 = Compressor::new(48_000, 2, cfg).unwrap();
+        let c96 = Compressor::new(96_000, 2, cfg).unwrap();
+        let c192 = Compressor::new(192_000, 2, cfg).unwrap();
+        let k = f64::from(c48.config.pre_coefficient);
+        let keep48 = c48.gated.pre_pole.keep;
+        assert_eq!(keep48, 1.0 - k);
+        assert!((c96.gated.pre_pole.keep.powi(2) - keep48).abs() < 1e-12);
+        assert!((c192.gated.pre_pole.keep.powi(4) - keep48).abs() < 1e-12);
     }
 }
