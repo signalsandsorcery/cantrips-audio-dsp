@@ -366,8 +366,8 @@ fn values(
     }
     // `low[n]` is a per-sample one-pole filter, so scale its pole from the 48 kHz reference
     // to keep the damping cutoff consistent in Hz across sample rates (bit-identical at 48 kHz).
-    values[DAMPING] = if config.damping <= 0.0 {
-        0.0
+    values[DAMPING] = if config.damping <= 0.0 || sample_rate == 48_000 {
+        config.damping
     } else {
         pow(f64::from(config.damping), 48_000.0 / f64::from(sample_rate)).clamp(0.0, 0.999) as f32
     };
