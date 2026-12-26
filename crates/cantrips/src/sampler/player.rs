@@ -55,8 +55,10 @@ use super::source::Source;
 const RING: usize = 256;
 /// The furthest the stream runs ahead of the read position, in frames.
 const LEAD: u64 = 94;
-/// Taps of the stretched kernel.
+/// Taps of the stretched kernel (step 2).
 const WIDE: usize = 2 * TAPS;
+/// Taps of the 4×-stretched kernel (step above 2, i.e. above +12 semitones).
+const QUAD: usize = 4 * TAPS;
 /// Frames every sinc fill keeps behind the read position.
 const FILL_BACK: u64 = 47;
 /// Frames a sinc window can reach behind the read position, for the tiny
@@ -64,6 +66,12 @@ const FILL_BACK: u64 = 47;
 const SINC_BACK: u64 = 31;
 /// The sinc refill trigger: frames the window reaches ahead.
 const SINC_REACH: u64 = 32;
+/// Frames a 4×-stretched sinc window reaches behind the read position.
+const QUAD_BACK: u64 = 63;
+/// Frames the 4×-stretched sinc refill keeps behind the read position.
+const QUAD_FILL_BACK: u64 = 63;
+/// The 4×-stretched sinc refill trigger: frames the window reaches ahead.
+const QUAD_REACH: u64 = 64;
 /// A note has finished once its read position is this far past its content.
 const END_REACH: u64 = 48;
 /// Frames per channel in the prefiltered ring.
@@ -95,6 +103,7 @@ const TINY: f32 = f32::from_bits(TINY_BITS);
 
 static ZERO32: [f32; TAPS] = [0.0; TAPS];
 static ZERO64: [f32; WIDE] = [0.0; WIDE];
+static ZERO128: [f32; QUAD] = [0.0; QUAD];
 
 /// 3t² − 2t³ for t in [0, 1].
 #[inline(always)]
@@ -191,6 +200,15 @@ impl Ring {
             .get(k..k + WIDE)
             .and_then(|s| s.try_into().ok())
             .unwrap_or(&ZERO64)
+    }
+
+    #[inline(always)]
+    fn win128(&self, ch: usize, first: u64) -> &[f32; QUAD] {
+        let k = Self::slot(first);
+        self.buf[ch]
+            .get(k..k + QUAD)
+            .and_then(|s| s.try_into().ok())
+            .unwrap_or(&ZERO128)
     }
 }
 
@@ -907,16 +925,20 @@ impl Gain for Ramp {
 struct Coefs {
     unit_key: Option<u32>,
     wide_key: Option<u32>,
+    quad_key: Option<u32>,
     unit: [f32; TAPS],
     wide: [f32; WIDE],
+    quad: [f32; QUAD],
 }
 
 impl Coefs {
     const EMPTY: Coefs = Coefs {
         unit_key: None,
         wide_key: None,
+        quad_key: None,
         unit: [0.0; TAPS],
         wide: [0.0; WIDE],
+        quad: [0.0; QUAD],
     };
 
     #[inline(always)]
@@ -935,6 +957,15 @@ impl Coefs {
             wide_coefs(frac, &mut self.wide);
         }
         &self.wide
+    }
+
+    #[inline(always)]
+    fn quad_for(&mut self, frac: u32) -> &[f32; QUAD] {
+        if self.quad_key != Some(frac) {
+            self.quad_key = Some(frac);
+            quad_coefs(frac, &mut self.quad);
+        }
+        &self.quad
     }
 }
 
@@ -999,6 +1030,35 @@ fn wide_coefs(frac: u32, h: &mut [f32; WIDE]) {
     }
 }
 
+/// The kernel stretched by 4 at a fraction: `h(t/4)` for `t = frac + 63 − k`,
+/// without the factor 1/4.
+///
+/// With `k = 4j + r` (`r ∈ 0..4`), `t/4 = (15 − j) + ((3 − r) + frac)/4`, which
+/// is entry `j` of the unit row at `((3 − r) + frac)/4`.
+#[inline(always)]
+fn quad_coefs(frac: u32, h: &mut [f32; QUAD]) {
+    let q = frac >> 2;
+    let mut r0 = [0.0f32; TAPS];
+    let mut r1 = [0.0f32; TAPS];
+    let mut r2 = [0.0f32; TAPS];
+    let mut r3 = [0.0f32; TAPS];
+    unit_coefs(q, &mut r0);
+    unit_coefs(q | 0x4000_0000, &mut r1);
+    unit_coefs(q | 0x8000_0000, &mut r2);
+    unit_coefs(q | 0xC000_0000, &mut r3);
+    for ((((slot, a), b), c), d) in h
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(&r3)
+        .zip(&r2)
+        .zip(&r1)
+        .zip(&r0)
+    {
+        *slot = [*a, *b, *c, *d];
+    }
+}
+
 #[inline(always)]
 fn linear<const STEREO: bool>(ring: &Ring, i: u64, frac: u32, flush: bool) -> (f32, f32) {
     let f = (frac >> 8) as f32 * (1.0 / 16_777_216.0);
@@ -1037,13 +1097,24 @@ fn sinc<const STEREO: bool>(
             l
         };
         (l, r)
-    } else {
+    } else if mo.pitch.step_fx <= 2 * ONE {
         // Frames i−31 ..= i+32, with the factor 1/2.
         let h = co.wide_for(mo.frac);
         let first = i.wrapping_sub(31);
         let l = dot(h, ring.win64(0, first), flush) * 0.5;
         let r = if STEREO {
             dot(h, ring.win64(1, first), flush) * 0.5
+        } else {
+            l
+        };
+        (l, r)
+    } else {
+        // Frames i−63 ..= i+64, with the factor 1/4 (anti-aliasing above +12 st).
+        let h = co.quad_for(mo.frac);
+        let first = i.wrapping_sub(QUAD_BACK);
+        let l = dot(h, ring.win128(0, first), flush) * 0.25;
+        let r = if STEREO {
+            dot(h, ring.win128(1, first), flush) * 0.25
         } else {
             l
         };
@@ -1180,15 +1251,20 @@ fn run<const STEREO: bool, const SINC: bool, G: Gain>(
             if SINC {
                 pre.recheck = true;
             }
-            if st.now.w <= i + reach {
-                st.refill(ring, src, i, back);
+            let (need_reach, need_back, sinc_back) = if SINC && fx > 2 * ONE {
+                (QUAD_REACH, QUAD_FILL_BACK, QUAD_BACK)
+            } else {
+                (reach, back, SINC_BACK)
+            };
+            if st.now.w <= i + need_reach {
+                st.refill(ring, src, i, need_back);
             }
             if mo.on_frame() {
                 // A glide has just ended on a frame at unison.
                 let xl = ring.get(0, i);
                 (xl, if STEREO { ring.get(1, i) } else { xl })
             } else if SINC {
-                let flush = i.saturating_sub(SINC_BACK) < st.now.tiny_end;
+                let flush = i.saturating_sub(sinc_back) < st.now.tiny_end;
                 sinc::<STEREO>(ring, i, mo, flush, &mut co)
             } else {
                 linear::<STEREO>(ring, i, mo.frac, i < st.now.tiny_end)
@@ -1546,11 +1622,17 @@ impl<S> Player<S> {
     }
 
     fn exhausted(&self) -> bool {
+        let end_reach =
+            if self.interp == Interpolation::Sinc && self.eng.motion.pitch.step_fx > 2 * ONE {
+                QUAD_BACK + 1
+            } else {
+                END_REACH
+            };
         self.eng
             .stream
             .now
             .end_w
-            .is_some_and(|e| self.eng.motion.ipos >= e.saturating_add(END_REACH))
+            .is_some_and(|e| self.eng.motion.ipos >= e.saturating_add(end_reach))
             || self.env.finished()
     }
 }
