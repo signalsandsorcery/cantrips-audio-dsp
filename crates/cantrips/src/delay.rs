@@ -65,18 +65,30 @@ pub struct StereoDelay {
     crossed: f32,
     cross: Glide,
     gliding: bool,
+    /// Sample rate used for parameter glides (defaults to 48 kHz in [`StereoDelay::new`]).
+    sample_rate: u32,
     lp_l: f32,
     lp_r: f32,
 }
 
-/// A glide over 480 frames that starts at `value`: the delay does not know its sample rate.
-fn glide(value: f32) -> Glide {
-    Glide::new(48_000, DEFAULT_GLIDE_MS, value)
+/// A glide over [`DEFAULT_GLIDE_MS`] at `sample_rate` starting at `value`.
+fn glide_at(sample_rate: u32, value: f32) -> Glide {
+    Glide::new(sample_rate.max(1), DEFAULT_GLIDE_MS, value)
 }
 
 impl StereoDelay {
     /// Allocates a stereo delay line supporting up to `max_delay_samples` (minimum 1).
     pub fn new(max_delay_samples: usize, config: DelayConfig) -> Self {
+        Self::with_sample_rate(48_000, max_delay_samples, config)
+    }
+
+    /// Allocates a stereo delay line whose parameter glides are scaled for `sample_rate`.
+    pub fn with_sample_rate(
+        sample_rate: u32,
+        max_delay_samples: usize,
+        config: DelayConfig,
+    ) -> Self {
+        let sr = sample_rate.max(1);
         let cap = max_delay_samples.max(1) + 1;
         let mut s = Self {
             buf_l: vec![0.0; cap],
@@ -90,15 +102,30 @@ impl StereoDelay {
             feedback: 0.0,
             damping: 0.0,
             mix: 0.5,
-            glides: [glide(0.0), glide(0.0), glide(0.5)],
+            glides: [glide_at(sr, 0.0), glide_at(sr, 0.0), glide_at(sr, 0.5)],
             crossed: 0.0,
-            cross: glide(0.0),
+            cross: glide_at(sr, 0.0),
             gliding: true,
+            sample_rate: sr,
             lp_l: 0.0,
             lp_r: 0.0,
         };
         s.set_config(config);
         s
+    }
+
+    /// Updates the sample rate used for parameter glides (preserving current targets).
+    pub fn set_sample_rate(&mut self, sample_rate: u32) {
+        let sr = sample_rate.max(1);
+        if self.sample_rate == sr {
+            return;
+        }
+        self.sample_rate = sr;
+        for g in &mut self.glides {
+            *g = glide_at(sr, g.wanted());
+        }
+        self.cross = glide_at(sr, self.cross.wanted());
+        self.gliding = true;
     }
 
     /// Updates delay parameters without reallocating.
@@ -150,9 +177,9 @@ impl StereoDelay {
         self.fade_left = 0;
         self.started = false;
         for g in &mut self.glides {
-            *g = glide(g.wanted());
+            *g = glide_at(self.sample_rate, g.wanted());
         }
-        self.cross = glide(self.cross.wanted());
+        self.cross = glide_at(self.sample_rate, self.cross.wanted());
         self.gliding = true;
         self.lp_l = 0.0;
         self.lp_r = 0.0;
@@ -765,5 +792,24 @@ mod tests {
         d.reset();
         d.process_sample(0.0, 0.0);
         assert_eq!(d.crossed, 1.0, "after a reset");
+    }
+
+    #[test]
+    fn with_sample_rate_scales_glide_duration() {
+        let mut d96 = StereoDelay::with_sample_rate(96_000, 16, echoes(0.0));
+        d96.set_ping_pong(true);
+        d96.process_sample(0.0, 0.0);
+        assert_eq!(d96.crossed, 1.0);
+        d96.set_ping_pong(false);
+        for _ in 0..480 {
+            d96.process_sample(0.0, 0.0);
+        }
+        // At 96 kHz, 10 ms glide is 960 frames — still moving at frame 480.
+        assert!(d96.crossed > 0.4 && d96.crossed < 0.6 && d96.gliding);
+        for _ in 0..480 {
+            d96.process_sample(0.0, 0.0);
+        }
+        assert_eq!(d96.crossed, 0.0);
+        assert!(!d96.gliding);
     }
 }
