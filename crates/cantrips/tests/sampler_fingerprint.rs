@@ -32,7 +32,7 @@ use cantrips::sampler::{
 use sampler_util::{noise, on};
 
 /// The recorded fingerprint. `None` until it is recorded.
-const EXPECTED: Option<u64> = Some(0x72f28f33eb565168);
+const EXPECTED: Option<u64> = Some(0xcf29c4b725aefc25);
 
 const BLOCK: usize = 128;
 const BLOCKS: usize = 190;

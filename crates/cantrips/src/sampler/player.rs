@@ -1622,11 +1622,17 @@ impl<S> Player<S> {
     }
 
     fn exhausted(&self) -> bool {
+        let end_reach =
+            if self.interp == Interpolation::Sinc && self.eng.motion.pitch.step_fx > 2 * ONE {
+                QUAD_BACK + 1
+            } else {
+                END_REACH
+            };
         self.eng
             .stream
             .now
             .end_w
-            .is_some_and(|e| self.eng.motion.ipos >= e.saturating_add(END_REACH))
+            .is_some_and(|e| self.eng.motion.ipos >= e.saturating_add(end_reach))
             || self.env.finished()
     }
 }
