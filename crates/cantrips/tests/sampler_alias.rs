@@ -259,3 +259,45 @@ fn the_measure_sees_the_aliasing_of_linear_interpolation() {
     // Linear interpolation passes the image at 0.82 at about −27 dB.
     assert!(spurious > -60.0, "{}: only {spurious:.1} dB", case.name);
 }
+
+#[test]
+fn sinc_attenuates_above_nyquist_content_above_twelve_semitones() {
+    // 9 kHz at 48 kHz played +24 semitones (step = 4.0) lies above the 6 kHz
+    // output Nyquist limit and previously folded back near 0 dB.
+    let case = Case {
+        name: "+24 st (step 4.0) 9 kHz tone",
+        rate: 48_000.0,
+        key: 84.0,
+        unity_bend: false,
+        step: 4.0,
+    };
+    let out = play(&case, 9_000.0 / 48_000.0, Interpolation::Sinc);
+    let rms = (out
+        .iter()
+        .map(|&x| f64::from(x) * f64::from(x))
+        .sum::<f64>()
+        / out.len() as f64)
+        .sqrt();
+    let src_rms = 0.5 / std::f64::consts::SQRT_2;
+    let attenuation_db = db(rms / src_rms);
+    assert!(
+        attenuation_db <= -55.0,
+        "{}: only attenuated to {attenuation_db:.1} dB",
+        case.name
+    );
+
+    // Sub-Nyquist sweep near step 4.0 (step 3.99 so images don't overlap the tone).
+    let sweep_case = Case {
+        name: "step 3.99",
+        rate: 48_000.0 * 3.99,
+        key: 60.0,
+        unity_bend: false,
+        step: 3.99,
+    };
+    let (worst, at) = sweep(&sweep_case, Interpolation::Sinc);
+    assert!(
+        worst <= -75.0,
+        "{}: {worst:.1} dB at tone {at:.4}",
+        sweep_case.name
+    );
+}
