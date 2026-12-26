@@ -363,13 +363,7 @@ fn values(
     for (value, line) in values.iter_mut().zip(lines) {
         *value = gain(line) as f32;
     }
-    // Scale the one-pole damping coefficient so its cutoff frequency is invariant across sample rates
-    // (bit-for-bit identical at 48 kHz).
-    values[DAMPING] = if config.damping <= 0.0 || sample_rate == 48_000 {
-        config.damping
-    } else {
-        pow(f64::from(config.damping), 48_000.0 / f64::from(sample_rate)) as f32
-    };
+    values[DAMPING] = config.damping;
     values[LEVEL] = ((1.0 - kept) / LINES as f64).sqrt() as f32;
     values[MIX] = config.mix;
     // A smear is a small echo of its own. It rings for half as long as the room at the most, so that the room alone
@@ -428,20 +422,5 @@ mod tests {
         assert!(kept > 100_000, "{kept}");
         let lines = room.smear.as_flattened().iter().chain(&room.lines);
         assert!(lines.flat_map(|line| &line.samples).all(|x| *x == 0.0));
-    }
-
-    #[test]
-    fn damping_pole_scales_with_sample_rate_and_preserves_48k() {
-        let cfg = ReverbConfig {
-            damping: 0.4,
-            ..ReverbConfig::DEFAULT
-        };
-        let r48 = Reverb::new(48_000, cfg).unwrap();
-        let r96 = Reverb::new(96_000, cfg).unwrap();
-        let r192 = Reverb::new(192_000, cfg).unwrap();
-        assert_eq!(r48.values[DAMPING], 0.4);
-        // After 2 samples at 96 kHz (or 4 at 192 kHz), decay matches 1 sample at 48 kHz.
-        assert!((r96.values[DAMPING].powi(2) - 0.4).abs() < 1e-5);
-        assert!((r192.values[DAMPING].powi(4) - 0.4).abs() < 1e-5);
     }
 }
