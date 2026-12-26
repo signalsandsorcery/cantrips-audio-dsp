@@ -195,7 +195,8 @@ impl Reverb {
         Ok(Self {
             sample_rate,
             config,
-            before: StereoDelay::new(
+            before: StereoDelay::with_sample_rate(
+                sample_rate,
                 longest.delay_samples,
                 pre_delay(sample_rate, config.pre_delay_ms),
             ),
@@ -363,7 +364,13 @@ fn values(
     for (value, line) in values.iter_mut().zip(lines) {
         *value = gain(line) as f32;
     }
-    values[DAMPING] = config.damping;
+    // `low[n]` is a per-sample one-pole filter, so scale its pole from the 48 kHz reference
+    // to keep the damping cutoff consistent in Hz across sample rates (bit-identical at 48 kHz).
+    values[DAMPING] = if config.damping <= 0.0 || sample_rate == 48_000 {
+        config.damping
+    } else {
+        pow(f64::from(config.damping), 48_000.0 / f64::from(sample_rate)).clamp(0.0, 0.999) as f32
+    };
     values[LEVEL] = ((1.0 - kept) / LINES as f64).sqrt() as f32;
     values[MIX] = config.mix;
     // A smear is a small echo of its own. It rings for half as long as the room at the most, so that the room alone
@@ -422,5 +429,27 @@ mod tests {
         assert!(kept > 100_000, "{kept}");
         let lines = room.smear.as_flattened().iter().chain(&room.lines);
         assert!(lines.flat_map(|line| &line.samples).all(|x| *x == 0.0));
+    }
+
+    #[test]
+    fn damping_pole_scales_with_sample_rate() {
+        let config = ReverbConfig {
+            damping: 0.36,
+            ..ReverbConfig::DEFAULT
+        };
+        let r48 = Reverb::new(48_000, config).unwrap();
+        let r96 = Reverb::new(96_000, config).unwrap();
+        let r24 = Reverb::new(24_000, config).unwrap();
+
+        let d48 = f64::from(r48.values[DAMPING]);
+        let d96 = f64::from(r96.values[DAMPING]);
+        let d24 = f64::from(r24.values[DAMPING]);
+
+        // Bit-identical at the 48 kHz reference.
+        assert!((d48 - 0.36).abs() < 1e-6, "{d48}");
+        // Two frames at 96 kHz decay the same as one frame at 48 kHz.
+        assert!((d96 * d96 - d48).abs() < 1e-5, "{d96}^2 vs {d48}");
+        // One frame at 24 kHz decays the same as two frames at 48 kHz.
+        assert!((d24 - d48 * d48).abs() < 1e-5, "{d24} vs {d48}^2");
     }
 }
