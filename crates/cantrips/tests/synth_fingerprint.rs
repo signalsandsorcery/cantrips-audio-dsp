@@ -98,6 +98,6 @@ fn piece(rate: u32) -> u64 {
 
 #[test]
 fn the_voice_gives_the_recorded_samples() {
-    assert_eq!(piece(44_100), 11_271_593_601_997_267_854, "44.1 kHz");
-    assert_eq!(piece(48_000), 14_580_934_822_340_133_671, "48 kHz");
+    assert_eq!(piece(44_100), 8_599_200_124_061_259_598, "44.1 kHz");
+    assert_eq!(piece(48_000), 17_902_658_328_089_605_161, "48 kHz");
 }

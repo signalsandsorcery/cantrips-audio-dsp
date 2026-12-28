@@ -394,9 +394,9 @@ fn a_voice_is_put_back_to_silence_first_and_a_rate_out_of_range_is_brought_in() 
         render(&mut kick, 48_000, note, &[]),
         render(&mut Kick::new(48_000), 48_000, note, &[])
     );
-    // The parts bring a rate into 8 000 to 192 000, and so does this.
+    // The parts bring a rate into 4 000 to 768 000, and so does this.
     let [low, _] = render(&mut Kick::new(100), 100, note, &[]);
-    assert_eq!(low.len(), 4_000);
+    assert_eq!(low.len(), 2_000);
     let [high, _] = render(&mut Kick::new(1_000_000), 1_000_000, note, &[]);
-    assert_eq!(high.len(), 96_000);
+    assert_eq!(high.len(), 384_000);
 }

@@ -836,7 +836,7 @@ fn rates_and_voices_are_brought_into_range() {
 
 #[test]
 fn a_sample_rate_out_of_range_is_refused_before_a_voice_is_made() {
-    for rate in [0, 1, 7_999, 192_001, u32::MAX] {
+    for rate in [0, 1, 3_999, 768_001, u32::MAX] {
         let mut made = 0;
         let refused = Instrument::new(rate, &[], 4, |_| {
             made += 1;
@@ -845,9 +845,9 @@ fn a_sample_rate_out_of_range_is_refused_before_a_voice_is_made() {
         assert_eq!(refused.err(), Some(InstrumentError::SampleRate(rate)));
         assert_eq!(made, 0, "{rate}");
     }
-    let said = InstrumentError::SampleRate(7_999).to_string();
-    assert_eq!(said, "sample rate 7999 Hz is not within 8000 to 192000 Hz");
-    for rate in [8_000, 192_000] {
+    let said = InstrumentError::SampleRate(3_999).to_string();
+    assert_eq!(said, "sample rate 3999 Hz is not within 4000 to 768000 Hz");
+    for rate in [4_000, 8_000, 192_000, 352_800, 384_000, 705_600, 768_000] {
         let made = Instrument::new(rate, &[], 4, |_| Probe::default());
         assert_eq!(made.map(|synth| synth.rate()), Ok(rate));
     }

@@ -301,3 +301,71 @@ fn sinc_attenuates_above_nyquist_content_above_twelve_semitones() {
         sweep_case.name
     );
 }
+
+#[test]
+fn sinc_96k_to_44k1_preserves_top_octave_while_rejecting_aliases() {
+    let src_rate = 96_000.0;
+    let out_rate = 44_100u32;
+    let step = src_rate / f64::from(out_rate);
+    let src_rms = 0.5 / std::f64::consts::SQRT_2;
+
+    let measure_db = |hz: f64| -> f64 {
+        let frames = ((N + SKIP + 64) as f64 * step * 1.1).ceil() as usize + 256;
+        let wave = sine(frames, hz / src_rate, 0.5, 0.0);
+        let mut v = Voice::new(out_rate, SamplerConfig::DEFAULT);
+        let note = Note {
+            interpolation: Interpolation::Sinc,
+            ..Note::DEFAULT
+        };
+        start(
+            &mut v,
+            WithRate {
+                source: &wave[..],
+                rate: src_rate,
+            },
+            &note,
+            0,
+        );
+        let (mut l, _) = voice_out(&mut v, N + SKIP, 128);
+        let body = l.split_off(SKIP);
+        let rms = (body
+            .iter()
+            .map(|&x| f64::from(x) * f64::from(x))
+            .sum::<f64>()
+            / body.len() as f64)
+            .sqrt();
+        db(rms / src_rms)
+    };
+
+    // 16 kHz lies well below the 22.05 kHz output Nyquist and must pass unattenuated
+    // (previously `quad_coefs` cut above 12 kHz and attenuated 16 kHz by > 80 dB).
+    let gain_16k = measure_db(16_000.0);
+    assert!(
+        gain_16k.abs() <= 0.1,
+        "96k -> 44.1k 16 kHz sine was {gain_16k:+.3} dB, expected ~0.0 dB"
+    );
+
+    // Supra-Nyquist tones that would fold into the audible band must be deeply rejected.
+    for alias_hz in [26_500.0, 28_100.0, 32_000.0, 40_000.0] {
+        let rejected_db = measure_db(alias_hz);
+        assert!(
+            rejected_db <= -80.0,
+            "96k -> 44.1k {alias_hz} Hz tone only attenuated to {rejected_db:.1} dB"
+        );
+    }
+
+    // Full sub-Nyquist sweep at the same step ratio (2.17687) must stay below -80 dB spurious.
+    let sweep_case = Case {
+        name: "96 kHz on 44.1 kHz ratio",
+        rate: 48_000.0 * step,
+        key: 60.0,
+        unity_bend: false,
+        step,
+    };
+    let (worst, at) = sweep(&sweep_case, Interpolation::Sinc);
+    assert!(
+        worst <= -80.0,
+        "{}: {worst:.1} dB at tone {at:.4}",
+        sweep_case.name
+    );
+}

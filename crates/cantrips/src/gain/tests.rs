@@ -296,7 +296,7 @@ fn bad_settings_are_limited_or_ignored() {
 
 #[test]
 fn errors_change_nothing() {
-    for rate in [0, 7_999, 192_001] {
+    for rate in [0, 3_999, 768_001] {
         let error = GainError::SampleRate(rate);
         assert_eq!(Gain::new(rate, 1, GainConfig::DEFAULT).unwrap_err(), error);
         assert_eq!(Pan::new(rate, PanConfig::DEFAULT).unwrap_err(), error);
@@ -304,6 +304,11 @@ fn errors_change_nothing() {
             Balance::new(rate, BalanceConfig::DEFAULT).unwrap_err(),
             error
         );
+    }
+    for rate in [4_000, 768_000] {
+        assert!(Gain::new(rate, 1, GainConfig::DEFAULT).is_ok());
+        assert!(Pan::new(rate, PanConfig::DEFAULT).is_ok());
+        assert!(Balance::new(rate, BalanceConfig::DEFAULT).is_ok());
     }
     for channels in [0, 9] {
         let error = Gain::new(RATE, channels, GainConfig::DEFAULT).unwrap_err();

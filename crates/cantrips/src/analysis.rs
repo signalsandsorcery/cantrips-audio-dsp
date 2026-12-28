@@ -75,7 +75,7 @@ pub struct Activity {
 }
 
 impl Activity {
-    /// An analysis of 1 to 8 channels at 8 to 192 kHz.
+    /// An analysis of 1 to 8 channels at 4 to 768 kHz.
     ///
     /// # Errors
     /// If the sample rate or the channel count is out of range.
@@ -184,7 +184,7 @@ pub struct Energy {
 }
 
 impl Energy {
-    /// An analysis of a mono or stereo recording at 8 to 192 kHz, with a value
+    /// An analysis of a mono or stereo recording at 4 to 768 kHz, with a value
     /// for every `every` frames (at least 1), beginning with frame 0.
     ///
     /// The loudness meter moves in steps of 100 ms or less, so a value more

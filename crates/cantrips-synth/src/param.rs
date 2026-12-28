@@ -221,7 +221,7 @@ pub struct Params {
 }
 
 impl Params {
-    /// Every control at its default. `rate` is the sample rate in Hz, brought into 8 000 to 192 000.
+    /// Every control at its default. `rate` is the sample rate in Hz, brought into 4 000 to 768 000.
     #[must_use]
     pub fn new(rate: u32, table: &[Param]) -> Self {
         let defaults: Box<[f32]> = table

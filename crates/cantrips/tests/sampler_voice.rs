@@ -123,14 +123,14 @@ fn bad_samples_count_as_zero_and_leave_no_trace() {
 
 #[test]
 fn the_sound_rate_sets_the_step() {
-    let ramp: Vec<f32> = (0..20_000).map(|i| i as f32 * 1e-4).collect();
+    let ramp: Vec<f32> = (0..70_000).map(|i| i as f32 * 1e-4).collect();
     let note = Note {
         interpolation: Interpolation::Linear,
         ..Note::DEFAULT
     };
     for (rate, k) in [
         (96_000.0, 2usize),
-        (1.0e6, 4), // clamped to 192 kHz
+        (1.0e6, 16), // clamped to 768 kHz (16 * 48 kHz)
         (f64::NAN, 1),
         (f64::INFINITY, 1),
         (48_000.0, 1),
@@ -249,12 +249,14 @@ fn a_glide_moves_the_step_smoothly_without_zipper() {
 #[test]
 fn milliseconds_mean_the_same_at_every_rate() {
     for (asked, rate) in [
-        (8_000u32, 8_000usize),
+        (4_000u32, 4_000usize),
+        (8_000, 8_000),
         (44_100, 44_100),
         (96_000, 96_000),
         (192_000, 192_000),
-        (1_000, 8_000),
-        (1_000_000, 192_000),
+        (768_000, 768_000),
+        (1_000, 4_000),
+        (1_000_000, 768_000),
     ] {
         let attack = rate / 100; // 10 ms
         let sound = dc(3 * attack, 1.0);

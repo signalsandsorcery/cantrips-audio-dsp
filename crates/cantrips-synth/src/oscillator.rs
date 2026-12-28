@@ -84,7 +84,7 @@ pub struct Oscillator {
 }
 
 impl Oscillator {
-    /// An oscillator at the start of its cycle. `rate` is the sample rate in Hz, brought into 8 000 to 192 000.
+    /// An oscillator at the start of its cycle. `rate` is the sample rate in Hz, brought into 4 000 to 768 000.
     #[must_use]
     pub fn new(rate: u32, shape: Shape) -> Self {
         let mut osc = Self {

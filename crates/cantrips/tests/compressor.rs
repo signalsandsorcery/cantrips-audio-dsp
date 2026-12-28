@@ -311,11 +311,14 @@ fn audio_thread_calls_do_not_allocate() {
 
 #[test]
 fn wrong_shapes_are_errors_and_change_nothing() {
-    for rate in [0, 7_999, 192_001] {
+    for rate in [0, 3_999, 768_001] {
         assert!(matches!(
             Compressor::new(rate, 2, base()),
             Err(CompressorError::SampleRate)
         ));
+    }
+    for rate in [4_000, 768_000] {
+        assert!(Compressor::new(rate, 2, base()).is_ok());
     }
     for n in [0, 9] {
         assert!(matches!(

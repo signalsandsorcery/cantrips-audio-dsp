@@ -120,7 +120,7 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    /// Allocates everything. `sample_rate` is clamped to 8_000..=192_000 Hz.
+    /// Allocates everything. `sample_rate` is clamped to 4_000..=768_000 Hz.
     pub fn new(
         sample_rate: u32,
         channels: usize,
@@ -130,7 +130,7 @@ impl Limiter {
             return Err(LimiterError::ChannelCount);
         }
         let safe = LimiterConfig::SAFETY;
-        let sample_rate = sample_rate.clamp(8_000, 192_000);
+        let sample_rate = sample_rate.clamp(crate::MIN_RATE, crate::MAX_RATE);
         let ceiling_db = ceiling_in_range(config.ceiling_db, safe.ceiling_db);
         let hold_ms = hold_in_range(config.hold_ms, safe.hold_ms);
         let release_ms = release_in_range(config.release_ms, safe.release_ms);
@@ -398,7 +398,7 @@ struct LookAhead {
     /// Sum of `gains`.
     sum: u64,
     sums: Ring<u64>,
-    /// Sum of `sums`. At most 2^50, so it converts to `f64` exactly.
+    /// Sum of `sums`. At most 2^54, so it fits comfortably in `u64` / `i64`.
     total: u64,
     /// `total` when every gain is unity.
     unity_total: u64,

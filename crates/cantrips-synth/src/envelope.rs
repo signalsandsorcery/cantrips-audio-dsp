@@ -86,7 +86,7 @@ pub struct Envelope {
 
 impl Envelope {
     /// An idle envelope with a 5 ms attack, a 200 ms decay to 0.7 and a 300 ms release. `rate` is the sample
-    /// rate in Hz, brought into 8 000 to 192 000.
+    /// rate in Hz, brought into 4 000 to 768 000.
     #[must_use]
     pub fn new(rate: u32) -> Self {
         let mut envelope = Self {

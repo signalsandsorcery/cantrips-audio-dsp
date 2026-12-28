@@ -69,7 +69,7 @@ impl Default for DriveConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DriveError {
-    /// The sample rate is not 8,000 to 192,000 Hz.
+    /// The sample rate is not 4,000 to 768,000 Hz.
     SampleRate,
     /// The channel count is not 1 to 8.
     ChannelCount,
@@ -80,7 +80,7 @@ pub enum DriveError {
 impl fmt::Display for DriveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::SampleRate => "sample rate must be 8000 to 192000 Hz",
+            Self::SampleRate => "sample rate must be 4000 to 768000 Hz",
             Self::ChannelCount => "channel count must be 1 to 8",
             Self::BufferShape => "buffer has the wrong channel count or uneven lengths",
         })

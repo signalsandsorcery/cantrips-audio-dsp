@@ -25,7 +25,11 @@
 //!   - Prefiltered frames are made up to 48 frames ahead.
 //!   - When a pitch change needs a higher band, the frames in use are made
 //!     again.
-//! - **2 and above.** The kernel stretched by 2: two unit rows, interleaved.
+//! - **2.** The kernel stretched by 2: two unit rows, interleaved.
+//! - **Strictly between 2 and 4.** The stream is low-passed at every second
+//!   raw frame by a doubled prefilter band (see `kernel::PRE2`) into [`Pre`],
+//!   which is then read at half rate with the unit kernel.
+//! - **4 and above.** The kernel stretched by 4: four unit rows, interleaved.
 //!
 //! No path gathers coefficients at scattered table positions.
 //!
@@ -46,7 +50,7 @@
 use core::f64::consts::LOG10_2;
 
 use super::envelope::{Env, EnvParams, ms_to_frames};
-use super::kernel::{BAND_FX, BANDS, PRE, PRE_TAPS, ROWS, TAPS};
+use super::kernel::{BAND_FX, BANDS, PRE, PRE_TAPS, PRE2, PRE2_TAPS, ROWS, TAPS};
 use super::note::{CrossfadeShape, Interpolation, Loop, LoopMode, Note, SamplerConfig, setting};
 use super::outcome::{NoteId, SamplerError};
 use super::source::Source;
@@ -68,12 +72,15 @@ const SINC_BACK: u64 = 31;
 const SINC_REACH: u64 = 32;
 /// Frames a 4×-stretched sinc window reaches behind the read position.
 const QUAD_BACK: u64 = 63;
-/// Frames the 4×-stretched sinc refill keeps behind the read position.
-const QUAD_FILL_BACK: u64 = 63;
+/// Frames the 4×-stretched sinc refill keeps behind the read position (also
+/// covers instant bends down into the half-rate prefiltered `2 < step < 4` path).
+const QUAD_FILL_BACK: u64 = 87;
 /// The 4×-stretched sinc refill trigger: frames the window reaches ahead.
 const QUAD_REACH: u64 = 64;
 /// A note has finished once its read position is this far past its content.
 const END_REACH: u64 = 48;
+/// End reach for steps above 2, covering both `PRE2` (86 frames back) and `QUAD` (63 frames back).
+const HIGH_END_REACH: u64 = 87;
 /// Frames per channel in the prefiltered ring.
 const PRE_RING: usize = 128;
 /// Added to virtual frames on the prefiltered stream, so that the frames just
@@ -90,6 +97,12 @@ const PRE_NEED: u64 = BIAS + 16;
 const PRE_HI: u64 = BIAS + 49;
 /// Raw frames needed to make prefiltered frames up to `PRE_HI`.
 const PRE_RAW: u64 = 81;
+/// One past the last half-rate prefiltered frame made, relative to `i >> 1` (biased).
+const PRE2_HI: u64 = BIAS + 20;
+/// Raw frames ahead of `i` needed to make half-rate prefiltered frames up to `PRE2_HI`.
+const PRE2_RAW: u64 = LEAD + 1;
+/// Raw frames behind `i` needed by the half-rate 112-tap prefilter.
+const PRE2_FILL_BACK: u64 = 87;
 /// Frames whose gains are computed together.
 const CHUNK: usize = 64;
 /// The largest pitch offset, in semitones, either way.
@@ -103,6 +116,7 @@ const TINY: f32 = f32::from_bits(TINY_BITS);
 
 static ZERO32: [f32; TAPS] = [0.0; TAPS];
 static ZERO64: [f32; WIDE] = [0.0; WIDE];
+static ZERO112: [f32; PRE2_TAPS] = [0.0; PRE2_TAPS];
 static ZERO128: [f32; QUAD] = [0.0; QUAD];
 
 /// 3t² − 2t³ for t in [0, 1].
@@ -203,6 +217,15 @@ impl Ring {
     }
 
     #[inline(always)]
+    fn win112(&self, ch: usize, first: u64) -> &[f32; PRE2_TAPS] {
+        let k = Self::slot(first);
+        self.buf[ch]
+            .get(k..k + PRE2_TAPS)
+            .and_then(|s| s.try_into().ok())
+            .unwrap_or(&ZERO112)
+    }
+
+    #[inline(always)]
     fn win128(&self, ch: usize, first: u64) -> &[f32; QUAD] {
         let k = Self::slot(first);
         self.buf[ch]
@@ -225,6 +248,8 @@ struct Pre {
     end: u64,
     /// The band of the frames made last.
     band: usize,
+    /// Whether `buf` currently holds half-rate frames (`2 < step < 4`) rather than 1:1 frames.
+    half: bool,
     /// The band must be checked at the next frame on this path.
     recheck: bool,
 }
@@ -234,6 +259,7 @@ impl Pre {
         buf: [[0.0; 2 * PRE_RING]; 2],
         end: 0,
         band: 0,
+        half: false,
         recheck: false,
     };
 
@@ -854,6 +880,19 @@ impl Pitch {
         };
         BAND_FX.partition_point(|&t| t < fx).clamp(1, BANDS)
     }
+
+    /// The half-rate prefilter band for steps between 2 and 4: the smallest
+    /// band whose doubled step `2 · s_b` is at least both the current step
+    /// and, during a glide, its target.
+    fn band2(&self) -> usize {
+        let fx = if self.left > 0 {
+            self.step_fx.max(self.target_fx)
+        } else {
+            self.step_fx
+        };
+        let half_fx = fx.div_ceil(2);
+        BAND_FX.partition_point(|&t| t < half_fx).clamp(1, BANDS)
+    }
 }
 
 /// The read position and pitch.
@@ -1153,7 +1192,7 @@ fn pre_update<const STEREO: bool>(
     pre.recheck = false;
     let need = pitch.band();
     let lo = i + PRE_LO;
-    let start = if pre.end < lo || need > pre.band {
+    let start = if pre.half || pre.end < lo || need > pre.band {
         lo
     } else if pre.end <= i + PRE_NEED {
         pre.end
@@ -1164,6 +1203,7 @@ fn pre_update<const STEREO: bool>(
     if st.now.w < i + PRE_RAW {
         st.refill(ring, src, i, FILL_BACK);
     }
+    pre.half = false;
     pre.band = need;
     let row: &[f32; PRE_TAPS] = &PRE[need];
     // A raw window reaches back 31 frames from its centre, at bb − BIAS.
@@ -1178,6 +1218,56 @@ fn pre_update<const STEREO: bool>(
         p0[k + PRE_RING] = v;
         if STEREO {
             let v = flush_tiny(dot(row, ring.win64(1, first), flush));
+            p1[k] = v;
+            p1[k + PRE_RING] = v;
+        }
+    }
+    pre.end = hi;
+}
+
+/// Makes half-rate prefiltered frames for steps strictly between 2 and 4 so
+/// that the window at half-rate read position `i >> 1` is ready, with a
+/// doubled band `2 · s_b` no lower than the pitch needs.
+#[inline(never)]
+fn pre_update2<const STEREO: bool>(
+    pre: &mut Pre,
+    st: &mut Tape,
+    ring: &mut Ring,
+    src: &Src<'_>,
+    pitch: &Pitch,
+    i: u64,
+) {
+    pre.recheck = false;
+    let need = pitch.band2();
+    let ih = i >> 1;
+    let lo = ih + PRE_LO;
+    let start = if !pre.half || pre.end < lo || need > pre.band {
+        lo
+    } else if pre.end <= ih + PRE_NEED {
+        pre.end
+    } else {
+        return;
+    };
+    let hi = ih + PRE2_HI;
+    if st.now.w < i + PRE2_RAW {
+        st.refill(ring, src, i, PRE2_FILL_BACK);
+    }
+    pre.half = true;
+    pre.band = need;
+    let row: &[f32; PRE2_TAPS] = &PRE2[need];
+    // Half-rate frame `bb` sits at raw frame `2 * (bb − BIAS)` and reaches back 55 raw frames.
+    let tiny_end = st.now.tiny_end;
+    let tiny_twice = tiny_end + 2 * BIAS + 55;
+    let [p0, p1] = &mut pre.buf;
+    for bb in start..hi {
+        let first = (2 * bb).wrapping_sub(2 * BIAS + 55);
+        let flush = tiny_end > 0 && 2 * bb < tiny_twice;
+        let k = (bb % PRE_RING as u64) as usize;
+        let v = flush_tiny(dot(row, ring.win112(0, first), flush));
+        p0[k] = v;
+        p0[k + PRE_RING] = v;
+        if STEREO {
+            let v = flush_tiny(dot(row, ring.win112(1, first), flush));
             p1[k] = v;
             p1[k + PRE_RING] = v;
         }
@@ -1243,10 +1333,17 @@ fn run<const STEREO: bool, const SINC: bool, G: Gain>(
         let i = mo.ipos;
         let fx = mo.pitch.step_fx;
         let (xl, xr) = if SINC && fx > ONE && fx < 2 * ONE {
-            if pre.recheck || pre.end <= i + PRE_NEED {
+            if pre.recheck || pre.half || pre.end <= i + PRE_NEED {
                 pre_update::<STEREO>(pre, st, ring, src, &mo.pitch, i);
             }
             pre_sinc::<STEREO>(pre, i, mo.frac, &mut co)
+        } else if SINC && fx > 2 * ONE && fx < 4 * ONE {
+            let ih = i >> 1;
+            let frac_h = ((i as u32 & 1) << 31) | (mo.frac >> 1);
+            if pre.recheck || !pre.half || pre.end <= ih + PRE_NEED {
+                pre_update2::<STEREO>(pre, st, ring, src, &mo.pitch, i);
+            }
+            pre_sinc::<STEREO>(pre, ih, frac_h, &mut co)
         } else {
             if SINC {
                 pre.recheck = true;
@@ -1336,7 +1433,7 @@ pub(crate) fn prepare<S: Source + ?Sized>(
     let sound_rate = source
         .rate()
         .filter(|r| r.is_finite())
-        .map(|r| r.clamp(8_000.0, 192_000.0));
+        .map(|r| r.clamp(f64::from(crate::MIN_RATE), f64::from(crate::MAX_RATE)));
     let ratio = match sound_rate {
         Some(r) if r != rate => r / rate,
         _ => 1.0,
@@ -1547,6 +1644,7 @@ impl<S> Player<S> {
         // needs no clearing.
         self.eng.pre.end = 0;
         self.eng.pre.band = 0;
+        self.eng.pre.half = false;
         self.eng.pre.recheck = false;
     }
 
@@ -1624,7 +1722,7 @@ impl<S> Player<S> {
     fn exhausted(&self) -> bool {
         let end_reach =
             if self.interp == Interpolation::Sinc && self.eng.motion.pitch.step_fx > 2 * ONE {
-                QUAD_BACK + 1
+                HIGH_END_REACH
             } else {
                 END_REACH
             };

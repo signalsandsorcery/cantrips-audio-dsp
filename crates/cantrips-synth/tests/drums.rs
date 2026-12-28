@@ -796,3 +796,38 @@ fn the_drums_are_the_ones_that_were_written_down() {
         "at 48 000 Hz"
     );
 }
+
+#[test]
+fn drums_stay_finite_and_healthy_from_4_khz_up_to_768_khz() {
+    for rate in [4_000u32, 6_000, 8_000, 16_000, 352_800, 384_000, 768_000] {
+        let kick = hit(&mut Kick::new(rate), rate, &defaults(Kick::TABLE));
+        assert!(
+            kick.iter().all(|v| v.is_finite()) && peak(&kick) > 0.2 && kick.last() == Some(&0.0),
+            "kick at {rate}: peak {}",
+            peak(&kick)
+        );
+
+        let snare = hit(&mut Snare::new(rate, 1), rate, &defaults(Snare::TABLE));
+        assert!(
+            snare.iter().all(|v| v.is_finite())
+                && peak(&snare) > 0.15
+                && snare.last() == Some(&0.0),
+            "snare at {rate}: peak {}",
+            peak(&snare)
+        );
+
+        for metal in [0.0f32, 0.5, 1.0] {
+            for colour in [5_000.0f32, 8_000.0, 12_000.0] {
+                let controls = [0.05, colour, metal];
+                let hat = hit(&mut Hat::new(rate, 2), rate, &controls);
+                assert!(
+                    hat.iter().all(|v| v.is_finite())
+                        && peak(&hat) > 0.08
+                        && hat.last() == Some(&0.0),
+                    "hat at {rate} (colour {colour}, metal {metal}): peak {}",
+                    peak(&hat)
+                );
+            }
+        }
+    }
+}

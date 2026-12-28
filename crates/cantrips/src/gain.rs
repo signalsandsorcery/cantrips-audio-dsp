@@ -46,7 +46,7 @@ pub fn gain_to_db(gain: f32) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GainError {
-    /// The sample rate is not within 8000 to 192000 Hz.
+    /// The sample rate is not within 4000 to 768000 Hz.
     SampleRate(u32),
     /// The channel count asked for at creation is not within 1 to 8.
     UnsupportedChannels(usize),
@@ -65,7 +65,7 @@ impl fmt::Display for GainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SampleRate(rate) => {
-                write!(f, "sample rate {rate} Hz is not within 8000 to 192000 Hz")
+                write!(f, "sample rate {rate} Hz is not within 4000 to 768000 Hz")
             }
             Self::UnsupportedChannels(count) => {
                 write!(f, "channel count {count} is not within 1 to 8")
@@ -81,7 +81,7 @@ impl fmt::Display for GainError {
 impl core::error::Error for GainError {}
 
 fn check_rate(sample_rate: u32) -> Result<(), GainError> {
-    if (8_000..=192_000).contains(&sample_rate) {
+    if (crate::MIN_RATE..=crate::MAX_RATE).contains(&sample_rate) {
         Ok(())
     } else {
         Err(GainError::SampleRate(sample_rate))

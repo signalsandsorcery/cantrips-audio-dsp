@@ -41,7 +41,7 @@ pub struct Pool<S> {
 
 impl<S: Source> Pool<S> {
     /// Allocates `voices` voices, clamped to 1–256. `output_rate` is clamped
-    /// to 8 000–192 000.
+    /// to 4 000–768 000.
     pub fn new(output_rate: u32, voices: usize, config: SamplerConfig) -> Self {
         let config = config.sanitized(SamplerConfig::DEFAULT);
         let voices: Vec<Voice<S>> = (0..voices.clamp(1, 256))
@@ -49,7 +49,7 @@ impl<S: Source> Pool<S> {
             .collect();
         Pool {
             voices: voices.into_boxed_slice(),
-            rate: f64::from(output_rate.clamp(8_000, 192_000)),
+            rate: f64::from(output_rate.clamp(crate::MIN_RATE, crate::MAX_RATE)),
             config,
             order: 0,
         }

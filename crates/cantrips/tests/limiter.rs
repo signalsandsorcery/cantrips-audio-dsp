@@ -328,7 +328,7 @@ fn settings_are_brought_into_range() {
         (l.ceiling_db(), l.hold_ms(), l.release_ms()),
         (-24.0, 0.0, 10.0)
     );
-    assert_eq!((l.latency_frames(), l.sample_rate()), (0, 8_000));
+    assert_eq!((l.latency_frames(), l.sample_rate()), (0, 4_000));
 
     let high = LimiterConfig {
         hold_ms: 999.0,
@@ -344,7 +344,7 @@ fn settings_are_brought_into_range() {
         Limiter::new(u32::MAX, 1, LimiterConfig::SAFETY)
             .unwrap()
             .sample_rate(),
-        192_000
+        768_000
     );
 
     let nan = LimiterConfig {

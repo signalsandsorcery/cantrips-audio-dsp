@@ -61,7 +61,7 @@ impl Click {
     /// The largest sample of each: 6, 7.5 and 9 dB below full level.
     pub const LEVELS: [f32; 3] = [0.5, 0.42, 0.35];
 
-    /// The three sounds at `rate` Hz, which is brought into 8 000 to 192 000. This allocates: call it before audio
+    /// The three sounds at `rate` Hz, which is brought into 4 000 to 768 000. This allocates: call it before audio
     /// starts.
     #[must_use]
     pub fn new(rate: u32) -> Click {
@@ -115,7 +115,7 @@ fn tone(rate: u32, hz: f32, level: f32) -> Vec<f32> {
             sinf_everywhere(core::f32::consts::TAU * phase) * risen * left * left * left
         })
         .collect();
-    // At 8 000 Hz a click has 200 frames and more than twenty turns of the lowest tone, so the largest is never 0.
+    // At 4 000 Hz a click has 100 frames and more than twenty turns of the lowest tone, so the largest is never 0.
     let largest = out.iter().fold(0.0f32, |most, x| most.max(x.abs()));
     for sample in &mut out {
         *sample *= level / largest;

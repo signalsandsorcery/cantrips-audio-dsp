@@ -41,7 +41,7 @@ pub struct Note {
 ///
 /// - `voice` is put back to silence first with [`Voice::reset`]. A new voice gives the same samples every time.
 ///   A used one may not: an oscillator keeps its phase and a noise goes on.
-/// - `rate` is brought into 8 000 to 192 000. Make the voice with the same rate.
+/// - `rate` is brought into 4 000 to 768 000. Make the voice with the same rate.
 /// - `controls` is one value for every control of the voice's table, in the table's order. The crate's drums
 ///   take a missing one as its default.
 /// - The result is empty if the key or the velocity is not a number, or the velocity is 0 or less. A time that

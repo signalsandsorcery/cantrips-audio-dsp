@@ -77,10 +77,10 @@ pub struct Voice<S> {
 }
 
 impl<S: Source> Voice<S> {
-    /// Creates an idle voice. `output_rate` is clamped to 8 000–192 000.
+    /// Creates an idle voice. `output_rate` is clamped to 4 000–768 000.
     pub fn new(output_rate: u32, config: SamplerConfig) -> Self {
         Voice {
-            rate: f64::from(output_rate.clamp(8_000, 192_000)),
+            rate: f64::from(output_rate.clamp(crate::MIN_RATE, crate::MAX_RATE)),
             config: config.sanitized(SamplerConfig::DEFAULT),
             players: [Player::EMPTY, Player::EMPTY],
             cur: 0,

@@ -33,8 +33,10 @@
 //!   highest the sound has anyway.
 //! - The key does not change the drum.
 
-use crate::drum::{Hiss, PEAK, RISE, control, top};
-use crate::{Envelope, Filter, FilterMode, Oscillator, Param, Playing, Shape, Unit, Voice};
+use crate::drum::{FULL_RATE_HZ, Hiss, PEAK, RISE, control, top};
+use crate::{
+    Envelope, Filter, FilterMode, Oscillator, Param, Playing, Shape, Unit, Voice, rate_in_range,
+};
 
 /// The six squares, in Hz: primes, each about a third above the one before.
 const METAL_HZ: [f32; 6] = [211.0, 277.0, 349.0, 463.0, 607.0, 797.0];
@@ -63,6 +65,7 @@ pub struct Hat {
     band: [Filter; 2],
     top: Filter,
     level: Envelope,
+    rate: f32,
 }
 
 impl Hat {
@@ -94,6 +97,7 @@ impl Hat {
             band,
             top: top(rate),
             level: Envelope::new(rate),
+            rate: rate_in_range(rate),
         }
     }
 }
@@ -117,7 +121,11 @@ impl Voice for Hat {
         let get = |n| control(&Hat::TABLE, controls, n);
         let (decay, metal) = (get(Hat::DECAY), get(Hat::METAL));
         self.level.set(RISE, decay, 0.0, decay);
-        let colour = get(Hat::COLOUR);
+        let colour = if self.rate < FULL_RATE_HZ {
+            get(Hat::COLOUR) * (self.rate / FULL_RATE_HZ)
+        } else {
+            get(Hat::COLOUR)
+        };
         // While Metal is 0 the squares stand still: nobody would hear them, and they are most of what a hat
         // costs. Turned up in the middle of a hit, they go on from where they stood.
         let squares: f32 = if metal > 0.0 {

@@ -487,15 +487,16 @@ pub struct Stretch {
 }
 
 impl Stretch {
-    /// Makes room for everything it will need. The rate is clamped to 8,000 to 192,000 Hz.
+    /// Makes room for everything it will need. The rate is clamped to 4,000 to 768,000 Hz.
     pub fn new(sample_rate: u32) -> Stretch {
-        let rate = f64::from(sample_rate.clamp(8_000, 192_000));
+        let clamped = sample_rate.clamp(crate::MIN_RATE, crate::MAX_RATE);
+        let rate = f64::from(clamped);
         let half = (PIECE_SECONDS * rate / 2.0).round() as usize;
         let reach = (REACH_SECONDS * rate).round() as usize;
         let room = |frames: usize| vec![0.0f32; frames];
         let path = Path {
             repeat: None,
-            join: Join::new(sample_rate.clamp(8_000, 192_000)),
+            join: Join::new(clamped),
         };
         Stretch {
             half,

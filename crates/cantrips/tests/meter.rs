@@ -219,7 +219,8 @@ fn same_frequency_response_at_every_rate() {
     for frequency in [40.0, 100.0, 500.0, 1000.0, 2000.0, 3000.0, 7000.0, 10_000.0] {
         let expected = f64::from(read(48_000, frequency));
         for rate in [
-            8_000, 11_025, 16_000, 22_050, 32_000, 44_100, 96_000, 192_000,
+            4_000, 6_000, 8_000, 11_025, 16_000, 22_050, 32_000, 44_100, 96_000, 192_000, 384_000,
+            768_000,
         ] {
             if frequency < 0.45 * f64::from(rate) {
                 near(read(rate, frequency), expected, 0.05);
@@ -574,10 +575,14 @@ fn errors_change_nothing() {
     }
     assert_eq!(all.readings(), before);
 
-    for rate in [0, 7_999, 192_001] {
+    for rate in [0, 3_999, 768_001] {
         let error = MeterError::SampleRate(rate);
         assert_eq!(TruePeakMeter::new(rate, 2).unwrap_err(), error);
         assert_eq!(LoudnessMeter::new(rate, 2).unwrap_err(), error);
+    }
+    for rate in [4_000, 352_800, 384_000, 705_600, 768_000] {
+        assert!(TruePeakMeter::new(rate, 2).is_ok());
+        assert!(LoudnessMeter::new(rate, 2).is_ok());
     }
     for count in [0, 9] {
         let error = MeterError::Channels(count);

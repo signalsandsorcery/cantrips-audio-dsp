@@ -119,7 +119,7 @@ impl Default for ChorusConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ChorusError {
-    /// The sample rate is not within 8000 to 192000 Hz.
+    /// The sample rate is not within 4000 to 768000 Hz.
     SampleRate(u32),
     /// The two sides do not have the same length.
     UnevenLengths,
@@ -129,7 +129,7 @@ impl fmt::Display for ChorusError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SampleRate(rate) => {
-                write!(f, "sample rate {rate} Hz is not within 8000 to 192000 Hz")
+                write!(f, "sample rate {rate} Hz is not within 4000 to 768000 Hz")
             }
             Self::UnevenLengths => write!(f, "the two sides do not have the same length"),
         }
@@ -166,9 +166,9 @@ impl Chorus {
     ///
     /// # Errors
     ///
-    /// [`ChorusError::SampleRate`] for a rate that is not within 8000 to 192000 Hz.
+    /// [`ChorusError::SampleRate`] for a rate that is not within 4000 to 768000 Hz.
     pub fn new(sample_rate: u32, config: ChorusConfig) -> Result<Self, ChorusError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !(crate::MIN_RATE..=crate::MAX_RATE).contains(&sample_rate) {
             return Err(ChorusError::SampleRate(sample_rate));
         }
         let config = config.into_range();
@@ -470,12 +470,12 @@ mod tests {
 
     #[test]
     fn what_cannot_be_is_refused_or_brought_into_range() {
-        for rate in [0, 7_999, 192_001, u32::MAX] {
+        for rate in [0, 3_999, 768_001, u32::MAX] {
             let refused = Chorus::new(rate, ChorusConfig::DEFAULT).err();
             assert_eq!(refused, Some(ChorusError::SampleRate(rate)));
         }
-        assert!(Chorus::new(8_000, ChorusConfig::DEFAULT).is_ok());
-        assert!(Chorus::new(192_000, ChorusConfig::DEFAULT).is_ok());
+        assert!(Chorus::new(4_000, ChorusConfig::DEFAULT).is_ok());
+        assert!(Chorus::new(768_000, ChorusConfig::DEFAULT).is_ok());
 
         let nan = f32::NAN;
         let mut chorus = chorus(settings(nan, nan, nan, nan));

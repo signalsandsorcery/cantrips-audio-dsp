@@ -24,7 +24,7 @@
 //! - every control of your table ([`Param`]) moves smoothly to a new value;
 //! - a limiter is always last.
 //!
-//! The instrument checks the sample rate, once: it refuses one that is not within 8 000 to 192 000 Hz. The parts
+//! The instrument checks the sample rate, once: it refuses one that is not within 4 000 to 768 000 Hz. The parts
 //! trust the rate they are given and cannot fail, so a voice is made of them without a check on every part. Used
 //! alone with a rate out of range, a part brings it into range and is then out of tune.
 //!
@@ -65,7 +65,7 @@ pub use snare::Snare;
 
 /// The lowest and the highest sample rate. [`Instrument`] refuses others. The parts trust the rate they are given
 /// and bring another into this range, so that they cannot fail.
-pub(crate) const RATES: (u32, u32) = (8_000, 192_000);
+pub(crate) const RATES: (u32, u32) = (4_000, 768_000);
 
 /// The sample rate a part works at, as a number to calculate with.
 pub(crate) fn rate_in_range(rate: u32) -> f32 {

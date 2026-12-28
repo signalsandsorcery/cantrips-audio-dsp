@@ -33,6 +33,12 @@ pub(crate) const BANDS: usize = 64;
 pub(crate) const PRE_TAPS: usize = 64;
 /// The prefilter tap at offset 0.
 const PRE_CENTER: usize = 31;
+/// Taps of a half-rate prefilter for steps between 2 and 4.
+pub(crate) const PRE2_TAPS: usize = 112;
+/// The half-rate prefilter tap at offset 0.
+const PRE2_CENTER: usize = 55;
+/// Half-width in raw frames of a `PRE2` filter (`|t| < 56`).
+const PRE2_REACH: f64 = 56.0;
 const BETA: f64 = 8.6;
 const PI: f64 = core::f64::consts::PI;
 
@@ -93,22 +99,27 @@ const fn bessel_i0(x: f64) -> f64 {
     sum
 }
 
-/// `h(x)` for any real x. `i0b` is `I0(β)`.
-const fn h_at(x: f64, i0b: f64) -> f64 {
+/// `h(x)` windowed over `|x| < half` (where `half <= 16.0`). `i0b` is `I0(β)`.
+const fn h_windowed(x: f64, half: f64, i0b: f64) -> f64 {
     let a = if x < 0.0 { -x } else { x };
     if a == 0.0 {
         return 1.0;
     }
-    if a >= HALF as f64 {
+    if a >= half {
         return 0.0;
     }
     let n = a as u64;
     let f = a - n as f64;
     // sin(π(n + f)) = (−1)^n · sin(πf)
     let sign = if n.is_multiple_of(2) { 1.0 } else { -1.0 };
-    let r = a / HALF as f64;
+    let r = a / half;
     let w = bessel_i0(BETA * sqrt01(1.0 - r * r)) / i0b;
     sign * sin_pi(f) / (PI * a) * w
+}
+
+/// `h(x)` for any real x. `i0b` is `I0(β)`.
+const fn h_at(x: f64, i0b: f64) -> f64 {
+    h_windowed(x, HALF as f64, i0b)
 }
 
 /// `h(j / PHASES)` for j in 0..=EDGE, and a zero after it.
@@ -201,6 +212,31 @@ const fn build_pre() -> [[f32; PRE_TAPS]; BANDS + 1] {
     out
 }
 
+const fn build_pre2() -> [[f32; PRE2_TAPS]; BANDS + 1] {
+    let i0b = bessel_i0(BETA);
+    let mut out = [[0.0f32; PRE2_TAPS]; BANDS + 1];
+    out[0][PRE2_CENTER] = 1.0;
+    let mut b = 1;
+    while b <= BANDS {
+        let s = 2.0 * BAND_STEPS[b];
+        let half = if (HALF as f64) * s <= PRE2_REACH {
+            HALF as f64
+        } else {
+            PRE2_REACH / s
+        };
+        let mut k = 0;
+        while k < PRE2_TAPS {
+            let t = k as f64 - PRE2_CENTER as f64;
+            let v = (h_windowed(t / s, half, i0b) / s) as f32;
+            let mag = if v < 0.0 { -v } else { v };
+            out[b][k] = if mag < 1e-8 { 0.0 } else { v };
+            k += 1;
+        }
+        b += 1;
+    }
+    out
+}
+
 #[allow(long_running_const_eval)]
 #[allow(clippy::large_const_arrays)]
 const H1_VALUES: [f32; EDGE + 2] = build_h1();
@@ -212,6 +248,11 @@ pub(crate) static ROWS: [[f32; TAPS]; PHASES + 1] = build_rows(&H1_VALUES);
 /// `PRE[b][k] = h((k − 31) / s_b) / s_b`, with `s_b = 2^(b/64)`. 16.6 KB.
 #[allow(long_running_const_eval)]
 pub(crate) static PRE: [[f32; PRE_TAPS]; BANDS + 1] = build_pre();
+
+/// `PRE2[b][k] = h_windowed((k − 55) / (2·s_b)) / (2·s_b)` for steps in (2, 4). 29.1 KB.
+#[allow(long_running_const_eval)]
+#[allow(clippy::large_const_arrays)]
+pub(crate) static PRE2: [[f32; PRE2_TAPS]; BANDS + 1] = build_pre2();
 
 /// `s_b` in 32.32 fixed point, rounded down. Increasing.
 pub(crate) static BAND_FX: [u64; BANDS + 1] = build_band_fx();

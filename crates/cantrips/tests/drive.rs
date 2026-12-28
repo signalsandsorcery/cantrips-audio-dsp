@@ -245,9 +245,15 @@ fn bad_input_is_silence_and_wrong_shapes_change_nothing() {
     assert_eq!(a, [0.5; 4]);
     assert_eq!(drive.process(&mut [&mut []]), Ok(()));
     assert_eq!(
-        Drive::new(7_999, 1, BARE).err(),
+        Drive::new(3_999, 1, BARE).err(),
         Some(DriveError::SampleRate)
     );
+    assert_eq!(
+        Drive::new(768_001, 1, BARE).err(),
+        Some(DriveError::SampleRate)
+    );
+    assert!(Drive::new(4_000, 1, BARE).is_ok());
+    assert!(Drive::new(768_000, 1, BARE).is_ok());
     assert_eq!(
         Drive::new(RATE, 9, BARE).err(),
         Some(DriveError::ChannelCount)

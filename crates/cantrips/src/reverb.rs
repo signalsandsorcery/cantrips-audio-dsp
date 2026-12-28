@@ -93,7 +93,7 @@ impl Default for ReverbConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReverbError {
-    /// The sample rate is not within 8000 to 192000 Hz.
+    /// The sample rate is not within 4000 to 768000 Hz.
     SampleRate(u32),
     /// The two sides do not have the same length.
     UnevenLengths,
@@ -103,7 +103,7 @@ impl fmt::Display for ReverbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SampleRate(rate) => {
-                write!(f, "sample rate {rate} Hz is not within 8000 to 192000 Hz")
+                write!(f, "sample rate {rate} Hz is not within 4000 to 768000 Hz")
             }
             Self::UnevenLengths => write!(f, "the two sides do not have the same length"),
         }
@@ -184,7 +184,7 @@ pub struct Reverb {
 impl Reverb {
     /// Creates a room for a sample rate in Hz. This is where all its memory is asked for.
     pub fn new(sample_rate: u32, config: ReverbConfig) -> Result<Self, ReverbError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !(crate::MIN_RATE..=crate::MAX_RATE).contains(&sample_rate) {
             return Err(ReverbError::SampleRate(sample_rate));
         }
         let config = config.into_range();
@@ -388,7 +388,8 @@ mod tests {
     #[test]
     fn no_two_echoes_share_a_factor_and_each_keeps_its_length() {
         for rate in [
-            8_000, 11_025, 22_050, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
+            4_000, 8_000, 11_025, 22_050, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
+            352_800, 384_000, 705_600, 768_000,
         ] {
             let lengths = lines(rate).map(|line| line.samples.len());
             for (n, length) in lengths.iter().enumerate() {

@@ -486,7 +486,7 @@ fn the_duck_is_one_of_the_ready_effects_with_three_knobs() {
             ("Release", "ms", 20.0, 1_000.0, 120.0),
         ]
     );
-    for rate in [8_000, 44_100, 96_000, 192_000] {
+    for rate in [4_000, 8_000, 44_100, 96_000, 192_000, 768_000] {
         let mut duck = make(Kind::Duck, rate).unwrap();
         assert_eq!(duck.latency(), 0);
         for (n, knob) in knobs.iter().enumerate() {
@@ -501,5 +501,6 @@ fn the_duck_is_one_of_the_ready_effects_with_three_knobs() {
         duck.set(3, 1.0);
         assert_eq!(duck.get(3), 0.0);
     }
-    assert!(make(Kind::Duck, 7_999).is_err());
+    assert!(make(Kind::Duck, 3_999).is_err());
+    assert!(make(Kind::Duck, 768_001).is_err());
 }

@@ -150,7 +150,14 @@ fn the_knobs_are_these() {
 
 #[test]
 fn only_the_limiter_delays_and_by_5_ms_at_every_rate() {
-    for (rate, frames) in [(8_000, 40), (44_100, 221), (48_000, 240), (192_000, 960)] {
+    for (rate, frames) in [
+        (4_000, 20),
+        (8_000, 40),
+        (44_100, 221),
+        (48_000, 240),
+        (192_000, 960),
+        (768_000, 3_840),
+    ] {
         for &kind in Kind::ALL {
             let mut effect = make(kind, rate).unwrap();
             let late = if kind == Kind::Limiter { frames } else { 0 };
@@ -160,6 +167,29 @@ fn only_the_limiter_delays_and_by_5_ms_at_every_rate() {
             assert!(left.iter().chain(&right).all(|x| x.is_finite()));
         }
     }
+}
+
+#[test]
+fn rack_delay_scales_glides_by_sample_rate() {
+    let mut echo96 = make(Kind::Delay, 96_000).unwrap();
+    // Mix = 0 (dry only) before the first frame, then glide to Mix = 1 (wet only, silent buffer -> 0.0).
+    echo96.set(3, 0.0);
+    let mut l = [1.0f32; 1];
+    let mut r = [1.0f32; 1];
+    echo96.process(&mut l, &mut r);
+    assert_eq!(l[0], 1.0);
+
+    echo96.set(3, 1.0);
+    let mut l = vec![1.0f32; 960];
+    let mut r = vec![1.0f32; 960];
+    echo96.process(&mut l, &mut r);
+    // At 96 kHz, 10 ms glide is 960 frames: halfway at frame 480 (not already finished as at 48 kHz).
+    assert!(
+        l[479] > 0.35 && l[479] < 0.65,
+        "at frame 480 of 960: {}",
+        l[479]
+    );
+    assert!(l[959].abs() < 1e-6, "at frame 960: {}", l[959]);
 }
 
 // ----------------------------------------------------------------- limiter

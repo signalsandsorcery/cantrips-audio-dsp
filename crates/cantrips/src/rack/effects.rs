@@ -126,9 +126,9 @@ impl Kind {
 ///
 /// # Errors
 ///
-/// [`RackError::SampleRate`] for a rate that is not within 8000 to 192000 Hz.
+/// [`RackError::SampleRate`] for a rate that is not within 4000 to 768000 Hz.
 pub fn make(kind: Kind, sample_rate: u32) -> Result<Box<dyn Effect>, RackError> {
-    if !(8_000..=192_000).contains(&sample_rate) {
+    if !(crate::MIN_RATE..=crate::MAX_RATE).contains(&sample_rate) {
         return Err(RackError::SampleRate(sample_rate));
     }
     let refused = RackError::SampleRate(sample_rate);
@@ -296,7 +296,11 @@ impl Echo {
         let values = starts(&DELAY);
         let longest = (LONGEST_MS * per_ms + 0.5) as usize;
         let mut echo = Self {
-            delay: StereoDelay::new(longest, Self::config(per_ms, &values)),
+            delay: StereoDelay::with_sample_rate(
+                sample_rate,
+                longest,
+                Self::config(per_ms, &values),
+            ),
             per_ms,
             values,
         };

@@ -248,9 +248,15 @@ fn settings_are_held_in_their_ranges_and_errors_are_named() {
     };
     assert_eq!(held, expected);
     assert_eq!(
-        Reverb::new(7_999, ROOM).unwrap_err(),
-        ReverbError::SampleRate(7_999)
+        Reverb::new(3_999, ROOM).unwrap_err(),
+        ReverbError::SampleRate(3_999)
     );
+    assert_eq!(
+        Reverb::new(768_001, ROOM).unwrap_err(),
+        ReverbError::SampleRate(768_001)
+    );
+    assert!(Reverb::new(4_000, ROOM).is_ok());
+    assert!(Reverb::new(768_000, ROOM).is_ok());
     let mut room = Reverb::new(RATE, ROOM).unwrap();
     let uneven = room.process(&mut [0.0; 3], &mut [0.0; 4]);
     assert_eq!(uneven.unwrap_err(), ReverbError::UnevenLengths);

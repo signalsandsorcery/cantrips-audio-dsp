@@ -79,22 +79,22 @@ impl LfoShape {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Lfo {
-    phase: f32,
-    per_hz: f32,
+    phase: f64,
+    per_hz: f64,
     shape: LfoShape,
 }
 
 impl Lfo {
     /// An LFO at the start of its cycle. `rate` is the sample rate in Hz.
     ///
-    /// It cannot fail. A rate that is not within 8 000 to 192 000 is brought into that range, and the speed is
+    /// It cannot fail. A rate that is not within 4 000 to 768 000 is brought into that range, and the speed is
     /// then not the one asked for: check the rate where it comes in, as every effect and the synth kit's
     /// instrument do.
     #[must_use]
     pub fn new(rate: u32, shape: LfoShape) -> Self {
         Self {
             phase: 0.0,
-            per_hz: 1.0 / rate_in_range(rate),
+            per_hz: 1.0 / f64::from(rate_in_range(rate)),
             shape,
         }
     }
@@ -114,20 +114,20 @@ impl Lfo {
     #[inline]
     #[must_use]
     pub fn phase(&self) -> f32 {
-        self.phase
+        (self.phase as f32).min(1.0 - f32::EPSILON)
     }
 
     /// The next sample of a wave of `hz`, from -1 to 1. The speed may change at every sample. A speed that is
     /// negative or not a number counts as 0, and a speed above half the sample rate as half the sample rate.
     #[inline]
     pub fn tick(&mut self, hz: f32) -> f32 {
+        let phase = self.phase();
         let step = if hz > 0.0 {
-            (hz * self.per_hz).min(0.5)
+            (f64::from(hz) * self.per_hz).min(0.5)
         } else {
             0.0
         };
-        let phase = self.phase;
-        let next = phase + step;
+        let next = self.phase + step;
         self.phase = if next >= 1.0 { next - 1.0 } else { next };
         self.shape.at(phase)
     }
@@ -216,6 +216,37 @@ mod tests {
                 assert!(
                     (-1.0..=1.0).contains(&shape.at(place)),
                     "{shape:?} at {place}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn slow_lfos_advance_smoothly_past_half_cycle_at_high_sample_rates() {
+        for rate in [192_000u32, 384_000, 768_000] {
+            for hz in [0.005f32, 0.01] {
+                let mut lfo = Lfo::new(rate, LfoShape::Triangle);
+                // Advance 60 % of a full cycle — well past `phase = 0.25` and `phase = 0.5` where `f32`
+                // phase accumulators previously stalled (`step < 0.5 * ULP`).
+                let total_frames = (0.60 * f64::from(rate) / f64::from(hz)).round() as u64;
+                let check_every = u64::from(rate); // once per second of audio
+                let mut prev_phase = -1.0f32;
+                for frame in 0..total_frames {
+                    if frame % check_every == 0 {
+                        let p = lfo.phase();
+                        assert!((0.0..1.0).contains(&p), "{rate} Hz, {hz} Hz: {p}");
+                        assert!(
+                            p > prev_phase,
+                            "stalled at {rate} Hz, {hz} Hz, frame {frame}: {p} <= {prev_phase}"
+                        );
+                        prev_phase = p;
+                    }
+                    let _ = lfo.tick(hz);
+                }
+                let final_phase = lfo.phase();
+                assert!(
+                    (final_phase - 0.60).abs() < 1e-4,
+                    "{rate} Hz, {hz} Hz: ended at {final_phase}, expected ~0.60"
                 );
             }
         }

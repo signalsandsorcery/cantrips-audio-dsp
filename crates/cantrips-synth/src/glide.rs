@@ -36,7 +36,7 @@ pub struct Glide {
 
 impl Glide {
     /// A value that rests at `value` and will take `seconds` for each move. `rate` is the sample rate in Hz,
-    /// brought into 8 000 to 192 000.
+    /// brought into 4 000 to 768 000.
     #[must_use]
     pub fn new(rate: u32, seconds: f32, value: f32) -> Self {
         let value = if value.is_finite() { value } else { 0.0 };

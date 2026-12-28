@@ -109,7 +109,7 @@ struct Controls {
 }
 
 impl Controls {
-    fn fill(&mut self, voice: &Voice, p: Patch, rate: f32, len: usize) -> usize {
+    fn fill(&mut self, voice: &Voice, p: Patch, sample_rate: u32, rate: f32, len: usize) -> usize {
         let [a, d, s, r] = p.adsr;
         for i in 0..len {
             let age = voice.age + i as u64;
@@ -138,8 +138,10 @@ impl Controls {
                     });
             }
             if p.vibrato[1] != 0. {
+                let vib_phase = ((age as f64 / f64::from(sample_rate)) * f64::from(p.vibrato[0]))
+                    .fract() as f32;
                 self.vibrato[i] = libm::exp2f(
-                    libm::sinf(std::f32::consts::TAU * t * p.vibrato[0]) * p.vibrato[1] / 1200.,
+                    libm::sinf(std::f32::consts::TAU * vib_phase) * p.vibrato[1] / 1200.,
                 );
             }
         }
@@ -155,6 +157,7 @@ fn wrap(p: f32) -> f32 {
 
 /// Sixteen independent voices. Oldest voice is stolen when full.
 pub struct Synth {
+    sample_rate: u32,
     rate: f32,
     patch: Patch,
     ratio: f32,
@@ -164,7 +167,7 @@ impl Synth {
     /// Validate a patch and reserve the complete voice budget before playback.
     pub fn new(rate: u32, p: Patch) -> Option<Self> {
         let [a, d, s, r] = p.adsr;
-        if !(8000..=192000).contains(&rate)
+        if !(crate::MIN_RATE..=crate::MAX_RATE).contains(&rate)
             || ![a, d, r].iter().all(|v| (0.0001..=30.).contains(v))
             || ![s, p.mix, p.gain].iter().all(|v| (0.0..=1.).contains(v))
             || !(0.0..=40.).contains(&p.vibrato[0])
@@ -182,6 +185,7 @@ impl Synth {
             return None;
         }
         Some(Self {
+            sample_rate: rate,
             rate: rate as f32,
             patch: p,
             ratio: libm::exp2f(p.cents / 1200.),
@@ -235,10 +239,12 @@ impl Synth {
         for block in out.chunks_mut(WINDOW) {
             let mut previous = None;
             let mut len = 0;
+            let sample_rate = self.sample_rate;
+            let rate = self.rate;
             self.voices.retain_mut(|v| {
                 let key = (v.age, v.release);
                 if previous != Some(key) {
-                    len = controls.fill(v, p, self.rate, block.len());
+                    len = controls.fill(v, p, sample_rate, rate, block.len());
                     previous = Some(key);
                 }
                 let [mut first_phase, mut second_phase] = v.phase;
@@ -375,6 +381,55 @@ mod tests {
             synth.reset();
             synth.render(&mut buf);
             assert!(buf.iter().all(|x| *x == 0.));
+        }
+    }
+
+    #[test]
+    fn sample_rate_bounds_and_long_drone_vibrato_precision() {
+        let mut p = patch();
+        p.vibrato = [5.0, 50.0];
+        assert!(Synth::new(3_999, p).is_none());
+        assert!(Synth::new(768_001, p).is_none());
+        assert!(Synth::new(4_000, p).is_some());
+        assert!(Synth::new(768_000, p).is_some());
+
+        // Past 2^26 samples (~87 s at 768 kHz), vibrato must advance smoothly sample by sample
+        // and match an integer number of vibrato cycles earlier without f32 stepping.
+        let sr = 768_000u32;
+        let mut synth = Synth::new(sr, p).unwrap();
+        synth.note_on(1, 69, 1.0);
+        // Settle past attack/decay, then compare one window at 1 s against the exact same vibrato
+        // phase at 101 s (100 s = 76_800_000 > 2^26 samples later, an exact multiple of 5.0 Hz!).
+        synth.voices[0].age = u64::from(sr);
+        let mut early = Controls {
+            levels: [0.0; WINDOW],
+            vibrato: [1.0; WINDOW],
+            filters: [None; WINDOW / FILTER_STEP],
+        };
+        early.fill(&synth.voices[0], p, sr, sr as f32, WINDOW);
+
+        synth.voices[0].age = 101 * u64::from(sr);
+        let mut late = Controls {
+            levels: [0.0; WINDOW],
+            vibrato: [1.0; WINDOW],
+            filters: [None; WINDOW / FILTER_STEP],
+        };
+        late.fill(&synth.voices[0], p, sr, sr as f32, WINDOW);
+
+        for i in 0..WINDOW {
+            assert!(
+                (early.vibrato[i] - late.vibrato[i]).abs() < 1e-6,
+                "frame {i}: early {} vs late {}",
+                early.vibrato[i],
+                late.vibrato[i]
+            );
+            if i > 0 {
+                assert_ne!(
+                    late.vibrato[i],
+                    late.vibrato[i - 1],
+                    "vibrato stepped/stalled at frame {i}"
+                );
+            }
         }
     }
 }

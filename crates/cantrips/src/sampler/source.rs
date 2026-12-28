@@ -28,7 +28,7 @@ pub trait Source {
     /// The sample rate in Hz.
     ///
     /// `None` means the same rate as the output. Values are clamped to
-    /// 8 000–192 000, and a value that is not finite counts as `None`.
+    /// 4 000–768 000, and a value that is not finite counts as `None`.
     fn rate(&self) -> Option<f64> {
         None
     }

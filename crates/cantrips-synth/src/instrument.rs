@@ -185,7 +185,7 @@ pub struct Instrument<V> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InstrumentError {
-    /// The sample rate is not within 8000 to 192000 Hz.
+    /// The sample rate is not within 4000 to 768000 Hz.
     SampleRate(u32),
 }
 
@@ -193,7 +193,7 @@ impl fmt::Display for InstrumentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SampleRate(rate) => {
-                write!(f, "sample rate {rate} Hz is not within 8000 to 192000 Hz")
+                write!(f, "sample rate {rate} Hz is not within 4000 to 768000 Hz")
             }
         }
     }
@@ -204,7 +204,7 @@ impl Error for InstrumentError {}
 impl<V: Voice> Instrument<V> {
     /// An instrument for `voices` notes at once, from 1 to 16.
     ///
-    /// - `rate` is the sample rate in Hz, from 8 000 to 192 000. The instrument checks it, once for all its
+    /// - `rate` is the sample rate in Hz, from 4 000 to 768 000. The instrument checks it, once for all its
     ///   parts: the parts of a voice trust the rate they are given, so give them this one.
     /// - `table` lists the controls. A voice finds control `n` at `controls[n]`.
     /// - `make` is called once for each voice object, with its number from 0: use the number as the seed of a

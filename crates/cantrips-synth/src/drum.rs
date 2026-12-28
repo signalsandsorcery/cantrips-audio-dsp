@@ -19,6 +19,8 @@ pub(crate) fn control(table: &[Param], controls: &[f32], n: usize) -> f32 {
 
 /// Where the sound of a noisy drum ends, in Hz.
 const TOP_HZ: f32 = 16_000.0;
+/// The lowest sample rate at which [`TOP_HZ`] lies below half the sample rate.
+pub(crate) const FULL_RATE_HZ: f32 = 2.0 * TOP_HZ;
 
 /// Noise for a drum, with the same power in each hertz at every sample rate.
 ///
@@ -34,9 +36,10 @@ pub(crate) struct Hiss {
 
 impl Hiss {
     pub(crate) fn new(rate: u32, seed: usize) -> Self {
+        let r = rate_in_range(rate);
         Self {
             noise: Noise::new(seed as u32),
-            gain: (rate_in_range(rate) / 48_000.0).sqrt(),
+            gain: (r.max(FULL_RATE_HZ) / 48_000.0).sqrt(),
         }
     }
 
@@ -46,10 +49,13 @@ impl Hiss {
     }
 }
 
-/// A low pass at 16 kHz: the last part of a noisy drum. With it the drum is as loud at every sample rate from
-/// 44 100 Hz up, and its largest sample is about as large.
+/// A low pass at 16 kHz (or 0.45 of the sample rate below 32 kHz): the last part of a noisy drum. With it the
+/// drum is as loud at every sample rate from 44 100 Hz up, and its largest sample is about as large, while rates
+/// below 32 kHz stay safely under half the sample rate.
 pub(crate) fn top(rate: u32) -> Filter {
+    let r = rate_in_range(rate);
+    let cutoff = if r < FULL_RATE_HZ { 0.45 * r } else { TOP_HZ };
     let mut top = Filter::new(rate);
-    top.set(TOP_HZ, core::f32::consts::FRAC_1_SQRT_2);
+    top.set(cutoff, core::f32::consts::FRAC_1_SQRT_2);
     top
 }

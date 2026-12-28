@@ -353,7 +353,7 @@ impl CompressorConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CompressorError {
-    /// The sample rate is not 8,000 to 192,000 Hz.
+    /// The sample rate is not 4,000 to 768,000 Hz.
     SampleRate,
     /// The channel count given to [`Compressor::new`] is not 1 to 8.
     ChannelCount,
@@ -365,7 +365,7 @@ pub enum CompressorError {
 impl fmt::Display for CompressorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::SampleRate => "sample rate must be 8000 to 192000 Hz",
+            Self::SampleRate => "sample rate must be 4000 to 768000 Hz",
             Self::ChannelCount => "channel count must be 1 to 8",
             Self::BufferShape => "buffer has the wrong channel count or uneven lengths",
         })
@@ -422,7 +422,7 @@ pub struct Compressor {
 }
 
 impl Compressor {
-    /// Creates a compressor for 8,000 to 192,000 Hz and 1 to 8 channels.
+    /// Creates a compressor for 4,000 to 768,000 Hz and 1 to 8 channels.
     ///
     /// # Errors
     ///
@@ -433,7 +433,7 @@ impl Compressor {
         channels: usize,
         config: CompressorConfig,
     ) -> Result<Self, CompressorError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !(crate::MIN_RATE..=crate::MAX_RATE).contains(&sample_rate) {
             return Err(CompressorError::SampleRate);
         }
         if !(1..=MAX_CHANNELS).contains(&channels) {

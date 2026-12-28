@@ -260,7 +260,10 @@ fn at_0_db_every_sample_passes_bit_for_bit_and_again_after_a_move() {
 fn a_wrong_call_is_refused_and_changes_nothing() {
     let new =
         |rate, channels, bands: &[BiquadConfig]| Equalizer::new(rate, channels, bands).map(|_| ());
-    assert_eq!(new(7_999, 2, &[mid(1.0)]), Err(EqError::SampleRate));
+    assert_eq!(new(3_999, 2, &[mid(1.0)]), Err(EqError::SampleRate));
+    assert_eq!(new(768_001, 2, &[mid(1.0)]), Err(EqError::SampleRate));
+    assert_eq!(new(4_000, 2, &[mid(1.0)]), Ok(()));
+    assert_eq!(new(768_000, 2, &[mid(1.0)]), Ok(()));
     assert_eq!(new(48_000, 0, &[mid(1.0)]), Err(EqError::ChannelCount));
     assert_eq!(new(48_000, 9, &[mid(1.0)]), Err(EqError::ChannelCount));
     assert_eq!(new(48_000, 2, &[]), Err(EqError::Band));

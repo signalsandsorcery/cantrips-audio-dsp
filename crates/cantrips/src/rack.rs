@@ -224,7 +224,7 @@ pub trait Effect: Send {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RackError {
-    /// The sample rate is not within 8000 to 192000 Hz.
+    /// The sample rate is not within 4000 to 768000 Hz.
     SampleRate(u32),
     /// The two sides, or the sides and the key, do not have the same length.
     UnevenLengths,
@@ -234,7 +234,7 @@ impl fmt::Display for RackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SampleRate(rate) => {
-                write!(f, "sample rate {rate} Hz is not within 8000 to 192000 Hz")
+                write!(f, "sample rate {rate} Hz is not within 4000 to 768000 Hz")
             }
             Self::UnevenLengths => {
                 write!(f, "the two sides and the key do not have the same length")
@@ -347,9 +347,9 @@ impl Rack {
     ///
     /// # Errors
     ///
-    /// [`RackError::SampleRate`] for a rate that is not within 8000 to 192000 Hz.
+    /// [`RackError::SampleRate`] for a rate that is not within 4000 to 768000 Hz.
     pub fn new(sample_rate: u32) -> Result<Self, RackError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !(crate::MIN_RATE..=crate::MAX_RATE).contains(&sample_rate) {
             return Err(RackError::SampleRate(sample_rate));
         }
         Ok(Self {
@@ -1319,13 +1319,13 @@ mod tests {
 
     #[test]
     fn what_cannot_be_is_refused() {
-        for rate in [0, 7_999, 192_001, u32::MAX] {
+        for rate in [0, 3_999, 768_001, u32::MAX] {
             assert_eq!(Rack::new(rate).err(), Some(RackError::SampleRate(rate)));
             for &kind in Kind::ALL {
                 assert_eq!(make(kind, rate).err(), Some(RackError::SampleRate(rate)));
             }
         }
-        assert!(Rack::new(8_000).is_ok() && Rack::new(192_000).is_ok());
+        assert!(Rack::new(4_000).is_ok() && Rack::new(768_000).is_ok());
         let mut rack = rack(vec![times(2.0)]);
         let (mut left, mut right) = ([0.5f32; 8], [0.5f32; 7]);
         assert_eq!(
@@ -1336,7 +1336,7 @@ mod tests {
         assert!(!rack.remove(1));
         assert_eq!(
             RackError::SampleRate(7).to_string(),
-            "sample rate 7 Hz is not within 8000 to 192000 Hz"
+            "sample rate 7 Hz is not within 4000 to 768000 Hz"
         );
     }
 

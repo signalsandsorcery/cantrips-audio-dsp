@@ -36,8 +36,8 @@ use std::fmt;
 /// The most channels a meter accepts.
 pub const MAX_CHANNELS: usize = 8;
 
-const MIN_RATE: u32 = 8_000;
-const MAX_RATE: u32 = 192_000;
+const MIN_RATE: u32 = crate::MIN_RATE;
+const MAX_RATE: u32 = crate::MAX_RATE;
 
 /// Samples handled side by side, so the compiler can use vector instructions.
 const LANES: usize = 8;
@@ -50,7 +50,7 @@ const QUIETEST: f32 = 1e-25;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MeterError {
-    /// The sample rate is outside 8 to 192 kHz.
+    /// The sample rate is outside 4 to 768 kHz.
     SampleRate(u32),
     /// A meter needs 1 to [`MAX_CHANNELS`] channels.
     Channels(usize),
@@ -72,7 +72,7 @@ impl fmt::Display for MeterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SampleRate(rate) => {
-                write!(f, "sample rate {rate} Hz is outside 8000 to 192000 Hz")
+                write!(f, "sample rate {rate} Hz is outside 4000 to 768000 Hz")
             }
             Self::Channels(count) => {
                 write!(f, "{count} channels, but a meter takes 1 to {MAX_CHANNELS}")
@@ -305,7 +305,7 @@ pub struct LevelMeter {
 }
 
 impl LevelMeter {
-    /// Creates a meter for 8 to 192 kHz and 1 to 8 channels.
+    /// Creates a meter for 4 to 768 kHz and 1 to 8 channels.
     ///
     /// # Errors
     /// If the sample rate or the channel count is out of range.
@@ -515,7 +515,7 @@ impl TruePeakChannel {
 /// True peak for each channel: the peak of the waveform between the samples,
 /// after ITU-R BS.1770-5 Annex 2.
 ///
-/// Oversamples 4 times below 96 kHz and 2 times from 96 kHz. At 192 kHz it
+/// Oversamples 4 times below 96 kHz and 2 times from 96 kHz. From 192 kHz it
 /// reads the samples themselves. A reading is never below the sample peak.
 ///
 /// Measured on tones up to 20 kHz at 44.1, 48 and 96 kHz, it reads at most
@@ -533,7 +533,7 @@ impl TruePeakMeter {
     /// file, process this many frames of silence to include the last ones.
     pub const LATENCY_FRAMES: usize = TAPS / 2;
 
-    /// Creates a meter for 8 to 192 kHz and 1 to 8 channels.
+    /// Creates a meter for 4 to 768 kHz and 1 to 8 channels.
     ///
     /// # Errors
     /// If the sample rate or the channel count is out of range.
@@ -689,6 +689,48 @@ fn half_angle(frequency: f64, sample_rate: f64) -> f64 {
 /// The poles keep their frequency and decay time. The zeros are solved so that
 /// the gain equals the 48 kHz gain at 0 Hz, 1500 Hz and Nyquist.
 fn shelf_for_low_rate(sample_rate: f64) -> Biquad {
+    if sample_rate < 8_000.0 {
+        // Below 8 kHz, Nyquist (2..4 kHz) lies on the shelf's rising slope, where any real
+        // digital filter flattens out horizontally. Blend the poles smoothly down to 4 kHz and
+        // match the 48 kHz gain at 0 Hz, 0.22 * rate and 0.42 * rate so the passband stays within
+        // 0.04 dB of the 48 kHz reference while 8..48 kHz remains bit-identical.
+        let (a1, a2) = if sample_rate < 6_000.0 {
+            let r6 = (TABLE_RATE / 6_000.0) as f32;
+            let a2_6 = f64::from(powf(SHELF.a2 as f32, r6));
+            let rad_6 = f64::from(powf(SHELF.a2 as f32, 0.5 * r6));
+            let a1_6 = -2.0 * rad_6 * f64::from(cosf((SHELF_POLE_ANGLE * f64::from(r6)) as f32));
+            let t = (sample_rate - 4_000.0) / 2_000.0;
+            (-0.02 + t * (a1_6 + 0.02), -0.06 + t * (a2_6 + 0.06))
+        } else {
+            let ratio = TABLE_RATE / sample_rate;
+            let a2 = f64::from(powf(SHELF.a2 as f32, ratio as f32));
+            let radius = f64::from(powf(SHELF.a2 as f32, (0.5 * ratio) as f32));
+            let a1 = -2.0 * radius * f64::from(cosf((SHELF_POLE_ANGLE * ratio) as f32));
+            (a1, a2)
+        };
+        let at_zero = 1.0 + a1 + a2;
+        let (f1, f2) = (0.22 * sample_rate, 0.42 * sample_rate);
+        let (s1, s2) = (half_angle(f1, sample_rate), half_angle(f2, sample_rate));
+        let w1 = SHELF.squared_gain(half_angle(f1, TABLE_RATE)) * squared_size([1.0, a1, a2], s1)
+            - at_zero * at_zero * (1.0 - s1);
+        let w2 = SHELF.squared_gain(half_angle(f2, TABLE_RATE)) * squared_size([1.0, a1, a2], s2)
+            - at_zero * at_zero * (1.0 - s2);
+        let (u1, u2) = (w1 / s1, w2 / s2);
+        let y = (u1 - u2) / (s2 - s1);
+        let x = (u1 - y * (1.0 - s1)).max(0.0);
+        let at_nyquist = f64::from(powf(x as f32, 0.5));
+        let product = 0.25 * y;
+        let sum = 0.5 * (at_zero + at_nyquist);
+        let difference = f64::from(powf((sum * sum + product).max(0.0) as f32, 0.5));
+        return Biquad {
+            b0: 0.5 * (sum + difference),
+            b1: 0.5 * (at_zero - at_nyquist),
+            b2: 0.5 * (sum - difference),
+            a1,
+            a2,
+        };
+    }
+
     let ratio = TABLE_RATE / sample_rate;
     let a2 = f64::from(powf(SHELF.a2 as f32, ratio as f32));
     let radius = f64::from(powf(SHELF.a2 as f32, (0.5 * ratio) as f32));
@@ -917,7 +959,7 @@ pub struct LoudnessMeter {
 }
 
 impl LoudnessMeter {
-    /// Creates a mono or stereo meter for 8 to 192 kHz. Mono counts as one
+    /// Creates a mono or stereo meter for 4 to 768 kHz. Mono counts as one
     /// channel. For more channels, use [`with_layout`](Self::with_layout).
     ///
     /// # Errors

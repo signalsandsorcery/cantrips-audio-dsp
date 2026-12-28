@@ -7,7 +7,9 @@ use cantrips_synth::{Click, Stress};
 use util::{fingerprint, max_step, peak};
 
 /// From the lowest rate a part works at to the highest.
-const RATES: [u32; 6] = [8_000, 22_050, 44_100, 48_000, 96_000, 192_000];
+const RATES: [u32; 8] = [
+    4_000, 8_000, 22_050, 44_100, 48_000, 96_000, 192_000, 768_000,
+];
 
 /// The three clicks, each with its pitch and its level.
 fn all(click: &Click) -> [(&[f32], f32, f32); 3] {
@@ -122,10 +124,10 @@ fn it_is_the_same_sound_at_every_rate() {
     for rate in RATES {
         let click = Click::new(rate);
         for ((sound, hz, _), (reference, _, _)) in all(&click).into_iter().zip(all(&at_48k)) {
-            // The energy of a second of it. At 8 000 Hz the higher tone has few samples in a turn, so its largest
-            // sample is found less exactly.
+            // The energy of a second of it. At 4 000 and 8 000 Hz the higher tone has few samples in a turn, so its
+            // largest sample is found less exactly.
             let ratio = energy(sound) / f64::from(rate) / (energy(reference) / 48_000.0);
-            let near = if rate < 20_000 { 0.25 } else { 0.03 };
+            let near = if rate < 20_000 { 0.35 } else { 0.03 };
             assert!((ratio - 1.0).abs() < near, "{hz} Hz at {rate}: {ratio}");
         }
     }
@@ -135,9 +137,10 @@ fn it_is_the_same_sound_at_every_rate() {
 fn it_is_made_alike_each_time_and_a_rate_out_of_range_is_brought_into_it() {
     assert_eq!(Click::new(44_100), Click::new(44_100));
     assert_ne!(Click::new(44_100), Click::new(48_000));
-    assert_eq!(Click::new(0), Click::new(8_000));
-    assert_eq!(Click::new(7_999), Click::new(8_000));
-    assert_eq!(Click::new(u32::MAX), Click::new(192_000));
+    assert_eq!(Click::new(0), Click::new(4_000));
+    assert_eq!(Click::new(3_999), Click::new(4_000));
+    assert_eq!(Click::new(768_001), Click::new(768_000));
+    assert_eq!(Click::new(u32::MAX), Click::new(768_000));
 }
 
 /// A program that plays this click must not get another one under it, on any platform. The click is made with the

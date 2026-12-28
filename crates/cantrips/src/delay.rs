@@ -22,8 +22,13 @@
 
 use crate::gain::{DEFAULT_GLIDE_MS, Glide};
 
-/// Frames the sound takes to move from one delay time to another.
-const TIME_FADE: usize = 512;
+/// Reference fade length at 48 kHz when moving from one delay time to another.
+const TIME_FADE_48K: u64 = 512;
+
+/// Frames the sound takes to move from one delay time to another at `sample_rate` (exact 512 at 48 kHz).
+fn time_fade_at(sample_rate: u32) -> usize {
+    ((TIME_FADE_48K * u64::from(sample_rate) + 24_000) / 48_000).max(1) as usize
+}
 
 /// Parameters for [`StereoDelay`].
 ///
@@ -54,10 +59,12 @@ pub struct StereoDelay {
     /// The time that fades in, while `fade_left` is not 0.
     next: usize,
     fade_left: usize,
+    time_fade: usize,
     /// A sample was processed since the start or the last reset: until then a time holds at once.
     started: bool,
     feedback: f32,
     damping: f32,
+    damping_pole: f32,
     mix: f32,
     /// Feedback, damping and mix on their way to what was asked for.
     glides: [Glide; 3],
@@ -98,9 +105,11 @@ impl StereoDelay {
             heard: 1,
             next: 1,
             fade_left: 0,
+            time_fade: time_fade_at(sr),
             started: false,
             feedback: 0.0,
             damping: 0.0,
+            damping_pole: 0.0,
             mix: 0.5,
             glides: [glide_at(sr, 0.0), glide_at(sr, 0.0), glide_at(sr, 0.5)],
             crossed: 0.0,
@@ -120,6 +129,13 @@ impl StereoDelay {
         if self.sample_rate == sr {
             return;
         }
+        let new_fade = time_fade_at(sr);
+        if self.fade_left > 0 {
+            self.fade_left = ((self.fade_left as u64 * new_fade as u64)
+                .div_ceil(self.time_fade as u64))
+            .clamp(1, new_fade as u64) as usize;
+        }
+        self.time_fade = new_fade;
         self.sample_rate = sr;
         for g in &mut self.glides {
             *g = glide_at(sr, g.wanted());
@@ -194,7 +210,7 @@ impl StereoDelay {
         if self.fade_left == 0 && self.heard != self.delay_samples {
             if self.started {
                 self.next = self.delay_samples;
-                self.fade_left = TIME_FADE;
+                self.fade_left = self.time_fade;
             } else {
                 self.heard = self.delay_samples;
             }
@@ -202,6 +218,11 @@ impl StereoDelay {
         self.started = true;
         if self.gliding {
             [self.feedback, self.damping, self.mix] = self.glides.each_mut().map(Glide::step);
+            self.damping_pole = if self.sample_rate == 48_000 || self.damping <= 0.0 {
+                self.damping
+            } else {
+                crate::math::powf(self.damping, 48_000.0 / self.sample_rate as f32)
+            };
             self.crossed = self.cross.step();
             self.gliding = self.glides.iter().any(Glide::is_moving) || self.cross.is_moving();
         }
@@ -211,7 +232,7 @@ impl StereoDelay {
         let mut wet_r = self.buf_r[read_pos];
         if self.fade_left > 0 {
             let pos = (self.write_pos + cap - self.next) % cap;
-            let share = (TIME_FADE + 1 - self.fade_left) as f32 / TIME_FADE as f32;
+            let share = (self.time_fade + 1 - self.fade_left) as f32 / self.time_fade as f32;
             wet_l += share * (self.buf_l[pos] - wet_l);
             wet_r += share * (self.buf_r[pos] - wet_r);
             self.fade_left -= 1;
@@ -221,9 +242,9 @@ impl StereoDelay {
         }
 
         // One-pole low-pass damping in the feedback path
-        let one_minus_d = 1.0 - self.damping;
-        self.lp_l = one_minus_d * wet_l + self.damping * self.lp_l;
-        self.lp_r = one_minus_d * wet_r + self.damping * self.lp_r;
+        let one_minus_d = 1.0 - self.damping_pole;
+        self.lp_l = one_minus_d * wet_l + self.damping_pole * self.lp_l;
+        self.lp_r = one_minus_d * wet_r + self.damping_pole * self.lp_r;
         if self.lp_l.abs() < 1e-24 {
             self.lp_l = 0.0;
         }
@@ -522,7 +543,7 @@ mod tests {
         d.set_config(config(40));
         d.process_sample(0.0, 0.0);
         d.set_config(config(50));
-        for _ in 0..2 * TIME_FADE {
+        for _ in 0..2 * time_fade_at(48_000) {
             d.process_sample(0.0, 0.0);
         }
         assert_eq!(echo(&mut d), Some(50), "the last one holds");
@@ -811,5 +832,51 @@ mod tests {
         }
         assert_eq!(d96.crossed, 0.0);
         assert!(!d96.gliding);
+    }
+
+    #[test]
+    fn time_fade_and_damping_scale_with_sample_rate_and_stay_exact_at_48k() {
+        assert_eq!(time_fade_at(48_000), 512);
+        assert_eq!(time_fade_at(96_000), 1024);
+        assert_eq!(time_fade_at(24_000), 256);
+
+        let cfg = |delay_samples, damping| DelayConfig {
+            delay_samples,
+            feedback: 0.5,
+            damping,
+            mix: 1.0,
+        };
+
+        // Time fade scales with sample rate, including after set_sample_rate.
+        let mut d = StereoDelay::with_sample_rate(96_000, 64, cfg(10, 0.0));
+        d.process_sample(0.0, 0.0);
+        d.set_config(cfg(20, 0.0));
+        for _ in 0..512 {
+            d.process_sample(0.0, 0.0);
+        }
+        assert_eq!(d.heard, 10, "at 96 kHz, 512 frames is only halfway");
+        for _ in 0..512 {
+            d.process_sample(0.0, 0.0);
+        }
+        assert_eq!(d.heard, 20);
+
+        d.set_sample_rate(24_000);
+        assert_eq!(d.time_fade, 256);
+        d.set_config(cfg(30, 0.0));
+        for _ in 0..256 {
+            d.process_sample(0.0, 0.0);
+        }
+        assert_eq!(d.heard, 30);
+
+        // Damping pole is bit-identical at 48 kHz and scales by 48_000 / sr elsewhere.
+        let mut d48 = StereoDelay::with_sample_rate(48_000, 16, cfg(4, 0.36));
+        let mut d96 = StereoDelay::with_sample_rate(96_000, 16, cfg(4, 0.36));
+        let mut d24 = StereoDelay::with_sample_rate(24_000, 16, cfg(4, 0.36));
+        d48.process_sample(0.0, 0.0);
+        d96.process_sample(0.0, 0.0);
+        d24.process_sample(0.0, 0.0);
+        assert_eq!(d48.damping_pole.to_bits(), 0.36f32.to_bits());
+        assert!((d96.damping_pole * d96.damping_pole - d48.damping_pole).abs() < 1e-5);
+        assert!((d24.damping_pole - d48.damping_pole * d48.damping_pole).abs() < 1e-5);
     }
 }

@@ -176,7 +176,7 @@ three. [`hear_effects`](examples/hear_effects.rs) writes a sound without and wit
 ## What was measured
 
 The parts and the instrument are tested at 44.1 and 48 kHz, the drums and `render` at 96 kHz as well, and the click
-from 8 to 192 kHz. "Measured" means that a test computes it at every run.
+from 4 to 768 kHz. "Measured" means that a test computes it at every run.
 
 **False tones.** A saw has harmonics without end. Those above half the sample rate cannot be stored and come back
 as tones that are no part of the note. The table gives the loudest of them at 48 kHz, in dB under the note's
@@ -249,7 +249,7 @@ The cost of one voice has not been measured on a quiet machine yet. `tests/speed
 
 - No ear has judged any of it. Every figure above is a measurement of numbers.
 - The parts and the instrument are tested at 44.1 and 48 kHz only, the drums and `render` at 96 kHz too, and the
-  click from 8 to 192 kHz. Rates from 8 to 192 kHz are accepted; the instrument refuses others. A part used alone
+  click from 4 to 768 kHz. Rates from 4 to 768 kHz are accepted; the instrument refuses others. A part used alone
   trusts its rate and brings another into that range.
 - The filter's cutoff is exact, but near half the sample rate its curve is squeezed, as with every filter of this
   kind. It does not distort, and a resonance of 20 does not make it sing by itself.

@@ -93,7 +93,7 @@ impl Default for TremoloConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TremoloError {
-    /// The sample rate is not within 8000 to 192000 Hz.
+    /// The sample rate is not within 4000 to 768000 Hz.
     SampleRate(u32),
     /// The two sides do not have the same length.
     UnevenLengths,
@@ -103,7 +103,7 @@ impl fmt::Display for TremoloError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SampleRate(rate) => {
-                write!(f, "sample rate {rate} Hz is not within 8000 to 192000 Hz")
+                write!(f, "sample rate {rate} Hz is not within 4000 to 768000 Hz")
             }
             Self::UnevenLengths => write!(f, "the two sides do not have the same length"),
         }
@@ -136,9 +136,9 @@ impl Tremolo {
     ///
     /// # Errors
     ///
-    /// [`TremoloError::SampleRate`] for a rate that is not within 8000 to 192000 Hz.
+    /// [`TremoloError::SampleRate`] for a rate that is not within 4000 to 768000 Hz.
     pub fn new(sample_rate: u32, config: TremoloConfig) -> Result<Self, TremoloError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !(crate::MIN_RATE..=crate::MAX_RATE).contains(&sample_rate) {
             return Err(TremoloError::SampleRate(sample_rate));
         }
         let config = config.into_range();
@@ -450,12 +450,12 @@ mod tests {
 
     #[test]
     fn what_cannot_be_is_refused_or_brought_into_range() {
-        for rate in [0, 7_999, 192_001, u32::MAX] {
+        for rate in [0, 3_999, 768_001, u32::MAX] {
             let refused = Tremolo::new(rate, TremoloConfig::DEFAULT).err();
             assert_eq!(refused, Some(TremoloError::SampleRate(rate)));
         }
-        assert!(Tremolo::new(8_000, TremoloConfig::DEFAULT).is_ok());
-        assert!(Tremolo::new(192_000, TremoloConfig::DEFAULT).is_ok());
+        assert!(Tremolo::new(4_000, TremoloConfig::DEFAULT).is_ok());
+        assert!(Tremolo::new(768_000, TremoloConfig::DEFAULT).is_ok());
 
         let nan = f32::NAN;
         let mut tremolo = tremolo(settings(nan, nan, LfoShape::Square, nan));
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!((left, right), ([0.5; 8], [0.5; 7]));
         assert_eq!(
             TremoloError::SampleRate(7).to_string(),
-            "sample rate 7 Hz is not within 8000 to 192000 Hz"
+            "sample rate 7 Hz is not within 4000 to 768000 Hz"
         );
 
         // What is no number is silence, and does not disturb the level.

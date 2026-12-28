@@ -26,7 +26,7 @@ const TINY: f64 = 1e-24;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EqError {
-    /// The sample rate is not 8,000 to 192,000 Hz.
+    /// The sample rate is not 4,000 to 768,000 Hz.
     SampleRate,
     /// The channel count is not 1 to 8.
     ChannelCount,
@@ -42,7 +42,7 @@ pub enum EqError {
 impl fmt::Display for EqError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::SampleRate => "sample rate must be 8000 to 192000 Hz",
+            Self::SampleRate => "sample rate must be 4000 to 768000 Hz",
             Self::ChannelCount => "channel count must be 1 to 8",
             Self::Band => "no such band, or not 1 to 8 bands",
             Self::Kind => "a band cannot change its kind of filter",
@@ -203,7 +203,7 @@ impl Equalizer {
     ///
     /// [`EqError::SampleRate`], [`EqError::ChannelCount`] or [`EqError::Band`].
     pub fn new(sample_rate: u32, channels: usize, bands: &[BiquadConfig]) -> Result<Self, EqError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !(crate::MIN_RATE..=crate::MAX_RATE).contains(&sample_rate) {
             return Err(EqError::SampleRate);
         }
         if !(1..=MAX_CHANNELS).contains(&channels) {

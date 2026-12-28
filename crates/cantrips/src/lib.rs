@@ -23,7 +23,7 @@
 //! # Sample rates
 //!
 //! Whatever takes sound in and gives sound out checks its sample rate when it is made, and refuses one that is not
-//! within 8,000 to 192,000 Hz with its own error: each effect here, the rack, and the instrument of the synth kit. The
+//! within 4,000 to 768,000 Hz with its own error: each effect here, the rack, and the instrument of the synth kit. The
 //! parts that such a thing is built from, [`filter::Filter`] and [`lfo::Lfo`], trust the rate they are given. They
 //! cannot fail, so that a voice may be made of them without a check on every part; a rate out of range they bring into
 //! it, and are then out of tune. So check the rate once, where it comes in.
@@ -53,10 +53,15 @@ pub mod stretch;
 pub mod synth;
 pub mod tremolo;
 
-/// The sample rate a part works at that trusts its rate, as a number to calculate with: brought into 8 000 to
-/// 192 000 Hz. The crate text says who checks it.
+/// Lowest supported sample rate across `cantrips`, in Hz.
+pub(crate) const MIN_RATE: u32 = 4_000;
+/// Highest supported sample rate across `cantrips`, in Hz.
+pub(crate) const MAX_RATE: u32 = 768_000;
+
+/// The sample rate a part works at that trusts its rate, as a number to calculate with: brought into 4 000 to
+/// 768 000 Hz. The crate text says who checks it.
 pub(crate) fn rate_in_range(rate: u32) -> f32 {
-    rate.clamp(8_000, 192_000) as f32
+    rate.clamp(MIN_RATE, MAX_RATE) as f32
 }
 
 #[cfg(doctest)]
