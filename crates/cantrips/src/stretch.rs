@@ -148,7 +148,11 @@
 //!   48,000 Hz. At its own pitch a stereo sound at 48,000 Hz takes about 1 % of one core of a laptop, and an octave up 3 %.
 //!   The block in which a piece begins takes a tenth of a millisecond more than the others.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::join::{Join, smooth};
+use crate::math::{ceil, floor, fract, round, sqrt};
 use crate::sampler::Source;
 use crate::sampler::kernel::{PHASES, ROWS, TAPS};
 
@@ -248,7 +252,7 @@ impl Path {
 
     /// The same as [`Path::frame`], for a place between two frames.
     fn real(self, place: f64) -> f64 {
-        self.frame(place.floor() as i64) as f64 + (place - place.floor())
+        self.frame(floor(place) as i64) as f64 + (place - floor(place))
     }
 }
 
@@ -298,7 +302,7 @@ impl Search {
             let heard = &self.around[at..at + length];
             if self.energy > SILENCE * length as f64 {
                 let fit =
-                    f64::from(sum_of_products(&self.wanted[..length], heard)) / self.energy.sqrt();
+                    f64::from(sum_of_products(&self.wanted[..length], heard)) / sqrt(self.energy);
                 if fit > self.fit {
                     (self.fit, self.best) = (fit, self.first + at as i64);
                 }
@@ -351,9 +355,9 @@ impl Attacks {
     }
 
     fn new(rate: f64, most: usize) -> Attacks {
-        let before = (BEFORE_SECONDS * rate).round() as usize;
-        let after = (AFTER_SECONDS * rate).round() as usize;
-        let far = ((FAR_SECONDS * rate).round() as usize).max(before);
+        let before = round(BEFORE_SECONDS * rate) as usize;
+        let after = round(AFTER_SECONDS * rate) as usize;
+        let far = (round(FAR_SECONDS * rate) as usize).max(before);
         let mut attacks = Attacks {
             before,
             after,
@@ -437,7 +441,7 @@ fn kernel(distance: f64) -> f32 {
         return 0.0;
     }
     let place = (distance - whole as f64) * PHASES as f64;
-    let (row, part) = (place as usize, place.fract() as f32);
+    let (row, part) = (place as usize, fract(place) as f32);
     let column = TAPS / 2 - 1 - whole;
     ROWS[row][column] + part * (ROWS[row + 1][column] - ROWS[row][column])
 }
@@ -491,8 +495,8 @@ impl Stretch {
     pub fn new(sample_rate: u32) -> Stretch {
         let clamped = sample_rate.clamp(crate::MIN_RATE, crate::MAX_RATE);
         let rate = f64::from(clamped);
-        let half = (PIECE_SECONDS * rate / 2.0).round() as usize;
-        let reach = (REACH_SECONDS * rate).round() as usize;
+        let half = round(PIECE_SECONDS * rate / 2.0) as usize;
+        let reach = round(REACH_SECONDS * rate) as usize;
         let room = |frames: usize| vec![0.0f32; frames];
         let path = Path {
             repeat: None,
@@ -745,7 +749,7 @@ impl Stretch {
             return usize::MAX;
         }
         let left = length as f64 - self.place;
-        ((left / self.pace).ceil().max(0.0) as usize).saturating_sub(self.played)
+        (ceil(left / self.pace).max(0.0) as usize).saturating_sub(self.played)
     }
 
     /// The sound is over. It stays at its end: a loop or a jump can take it back.
@@ -813,14 +817,14 @@ impl Stretch {
         if self.path != old_path {
             // Count from the real frame, which means the same on both paths.
             let real = old_path.real(self.place);
-            same += (real - self.place).round() as i64;
+            same += round(real - self.place) as i64;
             self.place = real;
             unbroken = (0..2 * self.half as i64)
                 .all(|n| self.path.tap(same + n) == old_path.tap(follows + n));
             self.prepare(sound, real, old_path, follows, same);
         }
         // At the sound's own speed the piece that follows is the best there is, and no search can beat it.
-        let off = (same - self.place.round() as i64).unsigned_abs() as usize;
+        let off = (same - round(self.place) as i64).unsigned_abs() as usize;
         if self.pace == 1.0 && unbroken && off <= self.reach {
             return same;
         }
@@ -854,7 +858,7 @@ impl Stretch {
         same: i64,
     ) {
         let (half, reach) = (self.half as i64, self.reach as i64);
-        let wanted = place.round() as i64;
+        let wanted = round(place) as i64;
         let settled = self.attacks.after as i64;
         // An attack is heard once, whole, and at its time. For that, pieces have to be laid towards it before the one that
         // plays would come to it, and early enough to have faded in.
@@ -908,7 +912,7 @@ impl Stretch {
             let (from, count) = match next {
                 Some(attack) => {
                     let left = ((attack as f64 - place) / self.pace).max(late as f64);
-                    let from = attack - left.round() as i64;
+                    let from = attack - round(left) as i64;
                     exact = Some(from.max(least));
                     match (from - same).abs() <= reach / 2 {
                         true => (same, 1),

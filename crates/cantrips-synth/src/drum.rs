@@ -1,5 +1,7 @@
 //! What the drums share: how they read a control, and their noise.
 
+use cantrips::math::sqrtf;
+
 use crate::{Filter, Noise, Param, rate_in_range};
 
 /// How long a drum takes to come up after it is struck, in seconds: short enough to be a hit, and long enough that
@@ -39,13 +41,17 @@ impl Hiss {
         let r = rate_in_range(rate);
         Self {
             noise: Noise::new(seed as u32),
-            gain: (r.max(FULL_RATE_HZ) / 48_000.0).sqrt(),
+            gain: sqrtf(r.max(FULL_RATE_HZ) / 48_000.0),
         }
     }
 
     #[inline]
     pub(crate) fn tick(&mut self) -> f32 {
         self.noise.tick() * self.gain
+    }
+
+    pub(crate) fn reseed(&mut self, seed: u32) {
+        self.noise.reseed(seed);
     }
 }
 

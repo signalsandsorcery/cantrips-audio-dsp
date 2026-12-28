@@ -6,7 +6,7 @@
 
 use core::f32::consts::TAU;
 
-use crate::math::sinf;
+use crate::math::{floorf, sinf};
 
 use crate::rate_in_range;
 
@@ -42,7 +42,7 @@ impl LfoShape {
     pub fn at(self, phase: f32) -> f32 {
         // The place within one cycle. From 0 up to 1 this changes no bit.
         let phase = if phase.is_finite() {
-            phase - phase.floor()
+            phase - floorf(phase)
         } else {
             0.0
         };

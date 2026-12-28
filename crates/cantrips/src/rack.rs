@@ -91,10 +91,12 @@ mod effects;
 
 pub use effects::{Kind, make};
 
-use std::error::Error;
-use std::fmt;
+use alloc::boxed::Box;
+use core::error::Error;
+use core::fmt;
 
 use crate::gain::{DEFAULT_GLIDE_MS, Glide};
+use crate::math::floorf;
 
 /// The most effects in a rack.
 pub const MOST: usize = 16;
@@ -162,7 +164,7 @@ impl Knob {
         }
         let value = value.clamp(self.from, self.to);
         Some(if self.whole {
-            (value + 0.5).floor()
+            floorf(value + 0.5)
         } else {
             value
         })
@@ -354,7 +356,7 @@ impl Rack {
         }
         Ok(Self {
             sample_rate,
-            slots: std::array::from_fn(|_| None),
+            slots: core::array::from_fn(|_| None),
             asked: [0; MOST],
             asked_len: 0,
             heard: [0; SLOTS],
@@ -756,8 +758,8 @@ impl Rack {
             if slot.warm > 0 {
                 // It hears the sound before it is heard itself. What it makes of it is thrown away.
                 let run = slot.warm.min(frames);
-                let (now_left, rest_left) = std::mem::take(&mut left).split_at_mut(run);
-                let (now_right, rest_right) = std::mem::take(&mut right).split_at_mut(run);
+                let (now_left, rest_left) = core::mem::take(&mut left).split_at_mut(run);
+                let (now_right, rest_right) = core::mem::take(&mut right).split_at_mut(run);
                 let (now_key, rest_key) = match key {
                     Some(k) => (Some(&k[..run]), Some(&k[run..])),
                     None => (None, None),
@@ -903,6 +905,8 @@ impl Rack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::prelude::v1::*;
+    use std::vec;
 
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

@@ -25,7 +25,7 @@
 //! - It converts no sample rate: the sound is read frame by frame.
 //! - A fade is a straight line or has equal power, see [`Curve`].
 
-use std::ops::Range;
+use core::ops::Range;
 
 use crate::math::sinf;
 use crate::sampler::Source;

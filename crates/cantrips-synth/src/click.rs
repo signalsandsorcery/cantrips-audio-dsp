@@ -14,7 +14,9 @@
 //!
 //! The shape and its numbers are this crate's own. They are new and have not been judged by ear yet.
 
-use cantrips::math::sinf_everywhere;
+use alloc::vec::Vec;
+
+use cantrips::math::{fract, sinf_everywhere};
 
 use crate::rate_in_range;
 
@@ -109,7 +111,7 @@ fn tone(rate: u32, hz: f32, level: f32) -> Vec<f32> {
     let mut out: Vec<f32> = (0..frames)
         .map(|frame| {
             // How far the wave has turned, counted anew for each frame, so that nothing adds up.
-            let phase = (frame as f64 * turn).fract() as f32;
+            let phase = fract(frame as f64 * turn) as f32;
             let risen = (frame as f32 / rise as f32).min(1.0);
             let left = (frames - 1 - frame) as f32 / last;
             sinf_everywhere(core::f32::consts::TAU * phase) * risen * left * left * left

@@ -15,12 +15,14 @@
 //! room.process(&mut left, &mut right).unwrap();
 //! ```
 
-use std::error::Error;
-use std::fmt;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::error::Error;
+use core::fmt;
 
 use crate::delay::{DelayConfig, StereoDelay};
 use crate::gain::{DEFAULT_GLIDE_MS, Glide};
-use crate::math::pow;
+use crate::math::{pow, sqrt};
 
 /// The echoes. An even one hears the left side and an odd one the right side.
 const LINES: usize = 8;
@@ -371,7 +373,7 @@ fn values(
     } else {
         pow(f64::from(config.damping), 48_000.0 / f64::from(sample_rate)).clamp(0.0, 0.999) as f32
     };
-    values[LEVEL] = ((1.0 - kept) / LINES as f64).sqrt() as f32;
+    values[LEVEL] = sqrt((1.0 - kept) / LINES as f64) as f32;
     values[MIX] = config.mix;
     // A smear is a small echo of its own. It rings for half as long as the room at the most, so that the room alone
     // is heard as the sound falls. As long as the room, it would make the fall slower than `decay_ms` says.

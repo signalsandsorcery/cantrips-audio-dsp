@@ -1,5 +1,8 @@
 //! The effects that are ready for a rack: each of Cantrips' own, with its settings as numbered knobs.
 
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
 use core::f32::consts::LN_2;
 
 use super::{CHUNK, Effect, Knob, RackError, resting};

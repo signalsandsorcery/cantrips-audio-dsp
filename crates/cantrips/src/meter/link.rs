@@ -50,10 +50,11 @@
 //! - A target without atomic operations on 32 bits cannot build this.
 //! - In a browser the tests have one thread: there the test with two threads is left out.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use super::{LevelMeter, MAX_CHANNELS, amplitude_to_db};
+use crate::math::sqrt;
 
 /// What the two ends share: for each channel the peak that waits and the latest RMS, as the bits of floats that
 /// are not negative.
@@ -148,8 +149,8 @@ impl LevelMeter {
     /// Call it on the audio thread after [`process`](Self::process). It does not lock, wait or allocate.
     pub fn write_to(&mut self, writer: &LevelWriter) {
         for (number, channel) in self.channels.iter_mut().enumerate() {
-            writer.peak(number, std::mem::take(&mut channel.peak));
-            writer.rms(number, channel.mean_square(&self.steps).sqrt() as f32);
+            writer.peak(number, core::mem::take(&mut channel.peak));
+            writer.rms(number, sqrt(channel.mean_square(&self.steps)) as f32);
         }
     }
 }

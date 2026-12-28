@@ -1,7 +1,10 @@
 //! A display meter's motion: a falling peak, a peak hold, a smoothed RMS and a
 //! clip count, one block at a time.
 
-use crate::math::{exp, pow};
+use crate::math::{exp, pow, round, sqrtf};
+
+/// Values smaller than this are flushed to 0 so decaying display filters never enter subnormals.
+const TINY: f32 = 1e-24;
 
 /// How a [`Ballistics`] meter moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,7 +58,7 @@ impl Coefficients {
         Coefficients {
             peak_decay: pow(10.0, -f64::from(config.decay_db_per_s) * n / (20.0 * rate)) as f32,
             rms_smoothing: (1.0 - exp(-n / (f64::from(config.rms_tau_s) * rate))) as f32,
-            hold_frames: (f64::from(config.hold_s) * rate).round() as u32,
+            hold_frames: round(f64::from(config.hold_s) * rate) as u32,
             frames,
         }
     }
@@ -131,7 +134,8 @@ impl<const N: usize> Ballistics<N> {
         };
         for ch in 0..N {
             let p = block_peak[ch];
-            let peak = p.max(self.peak[ch] * c.peak_decay);
+            let raw_peak = p.max(self.peak[ch] * c.peak_decay);
+            let peak = if raw_peak.abs() < TINY { 0.0 } else { raw_peak };
             self.peak[ch] = peak;
             if p >= self.hold[ch] {
                 self.hold[ch] = p;
@@ -142,12 +146,13 @@ impl<const N: usize> Ballistics<N> {
                     self.hold[ch] = peak;
                 }
             }
-            let m = self.mean_square[ch]
+            let raw_m = self.mean_square[ch]
                 + c.rms_smoothing * (block_mean_square[ch] - self.mean_square[ch]);
+            let m = if raw_m.abs() < TINY { 0.0 } else { raw_m };
             self.mean_square[ch] = m;
             out.peak[ch] = peak;
             out.hold[ch] = self.hold[ch];
-            out.rms[ch] = m.max(0.0).sqrt();
+            out.rms[ch] = sqrtf(m.max(0.0));
         }
         if block_peak.iter().any(|&p| p >= 1.0) {
             self.clips = self.clips.wrapping_add(1);

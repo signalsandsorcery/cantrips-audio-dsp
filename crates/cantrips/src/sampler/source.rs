@@ -1,7 +1,10 @@
 //! The `Source` trait: planar `f32` audio a voice can read.
 
-use std::rc::Rc;
-use std::sync::Arc;
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+#[cfg(target_has_atomic = "ptr")]
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 /// Planar `f32` audio a voice can read.
 ///
@@ -121,6 +124,7 @@ impl<T: Source + ?Sized> Source for Rc<T> {
     }
 }
 
+#[cfg(target_has_atomic = "ptr")]
 impl<T: Source + ?Sized> Source for Arc<T> {
     fn channel_count(&self) -> usize {
         (**self).channel_count()

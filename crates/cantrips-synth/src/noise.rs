@@ -20,12 +20,17 @@ impl Noise {
     /// A generator that starts from `seed`. Give each voice its own seed, or all voices make the same noise.
     #[must_use]
     pub fn new(seed: u32) -> Self {
+        let mut noise = Self { state: 1 };
+        noise.reseed(seed);
+        noise
+    }
+
+    /// Resets the generator back to `seed`, producing the exact same sample stream as [`Noise::new(seed)`](Self::new).
+    pub fn reseed(&mut self, seed: u32) {
         // The generator never leaves 0, so no seed may lead there. Mixing the seed first also keeps the first
         // samples of seeds 1, 2, 3 apart.
         let mixed = seed.wrapping_mul(0x9E37_79B9) ^ 0x5F35_6495;
-        Self {
-            state: if mixed == 0 { 0x5F35_6495 } else { mixed },
-        }
+        self.state = if mixed == 0 { 0x5F35_6495 } else { mixed };
     }
 
     /// The next sample, from -1 up to but not including 1.

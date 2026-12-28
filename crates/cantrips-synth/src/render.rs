@@ -15,6 +15,8 @@
 //! - a voice that still sounds after `most` seconds is faded out over the last 5 ms of the buffer, along the
 //!   curve that the instrument uses when it takes a note away.
 
+use alloc::vec::Vec;
+
 use crate::pitch::hz;
 use crate::{Playing, Voice, rate_in_range};
 

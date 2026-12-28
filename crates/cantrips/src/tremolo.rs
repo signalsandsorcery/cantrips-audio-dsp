@@ -33,8 +33,8 @@
 //! tremolo.process(&mut left, &mut right).unwrap();
 //! ```
 
-use std::error::Error;
-use std::fmt;
+use core::error::Error;
+use core::fmt;
 
 use crate::lfo::{Lfo, LfoShape};
 
@@ -219,6 +219,8 @@ impl Tremolo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::prelude::v1::*;
+    use std::{println, vec};
 
     const SHAPES: [LfoShape; 3] = [LfoShape::Sine, LfoShape::Triangle, LfoShape::Square];
 

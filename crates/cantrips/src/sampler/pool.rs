@@ -1,5 +1,8 @@
 //! A fixed set of voices, addressed by note id and mixed into one stereo pair.
 
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
 use super::note::{Loop, Note, SamplerConfig};
 use super::outcome::{Allocation, NoteId, NoteOn, Rejected, SamplerError};
 use super::player::prepare;

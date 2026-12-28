@@ -43,7 +43,7 @@ impl fmt::Display for SamplerError {
     }
 }
 
-impl std::error::Error for SamplerError {}
+impl core::error::Error for SamplerError {}
 
 /// A note that was not started. The source comes back unchanged.
 pub struct Rejected<S> {
@@ -67,7 +67,7 @@ impl<S> fmt::Display for Rejected<S> {
     }
 }
 
-impl<S> std::error::Error for Rejected<S> {}
+impl<S> core::error::Error for Rejected<S> {}
 
 impl<S> From<Rejected<S>> for SamplerError {
     /// Keeps the error and **drops the source** where this runs. Do not use

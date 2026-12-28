@@ -44,8 +44,8 @@
 //! chorus.process(&mut left, &mut right).unwrap();
 //! ```
 
-use std::error::Error;
-use std::fmt;
+use core::error::Error;
+use core::fmt;
 
 use crate::delay::DelayLine;
 use crate::gain::{DEFAULT_GLIDE_MS, Glide};
@@ -271,6 +271,8 @@ fn glides(sample_rate: u32, values: [f32; 3]) -> [Glide; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::prelude::v1::*;
+    use std::println;
 
     use core::f64::consts::TAU;
 

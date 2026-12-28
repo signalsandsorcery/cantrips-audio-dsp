@@ -33,8 +33,8 @@
 //! "Handbook of Mathematical Functions", 1964, sections 4.1 and 4.2).
 
 use crate::math;
-use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, LN_2, LOG2_10, LOG10_2, LOG10_E};
-use std::fmt;
+use core::f64::consts::{FRAC_2_PI, FRAC_PI_2, LN_2, LOG2_10, LOG10_2, LOG10_E};
+use core::fmt;
 
 const MAX_CHANNELS: usize = 8;
 
@@ -372,7 +372,7 @@ impl fmt::Display for CompressorError {
     }
 }
 
-impl std::error::Error for CompressorError {}
+impl core::error::Error for CompressorError {}
 
 /// A compressor that applies one shared gain to 1 to 8 channels.
 ///

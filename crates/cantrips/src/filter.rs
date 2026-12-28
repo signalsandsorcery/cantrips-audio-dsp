@@ -35,7 +35,7 @@
 
 use core::f32::consts::PI;
 
-use crate::math::{cosf, sinf};
+use crate::math::{cosf, sinf, sqrtf};
 
 use crate::rate_in_range;
 
@@ -212,7 +212,7 @@ impl Filter {
         let w = bend(hz.clamp(0.0, 0.4999 * self.rate) / self.rate) / self.g;
         let [low, band, high] = self.mix;
         // low = 1 / d, band = jw / d, high = -w^2 / d, with d = 1 - w^2 + jw * damping.
-        let length = |re: f32, im: f32| (re * re + im * im).sqrt();
+        let length = |re: f32, im: f32| sqrtf(re * re + im * im);
         length(low - high * w * w, band * w) / length(1.0 - w * w, self.damping * w)
     }
 }

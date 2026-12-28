@@ -19,6 +19,7 @@
 //! - [`rack::Rack`]: up to sixteen effects in a row, changed while it plays with no click.
 //! - [`filter::Filter`]: low, band and high pass with cutoff and resonance, which may be moved at every sample.
 //! - [`lfo::Lfo`]: a slow wave that moves other things.
+//! - [`resample::Resampler`]: streaming arbitrary-ratio multi-channel sample-rate conversion and varispeed.
 //!
 //! # Sample rates
 //!
@@ -27,8 +28,13 @@
 //! parts that such a thing is built from, [`filter::Filter`] and [`lfo::Lfo`], trust the rate they are given. They
 //! cannot fail, so that a voice may be made of them without a check on every part; a rate out of range they bring into
 //! it, and are then out of tune. So check the rate once, where it comes in.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 pub mod analysis;
 pub mod biquad;
@@ -47,6 +53,7 @@ pub mod limiter;
 pub mod math;
 pub mod meter;
 pub mod rack;
+pub mod resample;
 pub mod reverb;
 pub mod sampler;
 pub mod stretch;

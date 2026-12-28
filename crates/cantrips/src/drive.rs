@@ -13,7 +13,7 @@ use crate::biquad::{BiquadConfig, BiquadMode};
 use crate::eq::{EqError, Equalizer};
 use crate::gain::{DEFAULT_GLIDE_MS, Glide, db_to_gain};
 use crate::math::exp10;
-use std::fmt;
+use core::fmt;
 
 const MAX_CHANNELS: usize = 8;
 /// Frames handled per pass. This has no effect on the output.
@@ -54,7 +54,7 @@ impl DriveConfig {
         BiquadConfig {
             mode: BiquadMode::LowPass,
             freq_hz: f64::from(self.tone_hz),
-            q: std::f64::consts::FRAC_1_SQRT_2,
+            q: core::f64::consts::FRAC_1_SQRT_2,
         }
     }
 }
@@ -87,7 +87,7 @@ impl fmt::Display for DriveError {
     }
 }
 
-impl std::error::Error for DriveError {}
+impl core::error::Error for DriveError {}
 
 /// A sample that went into the bend, and the antiderivative there.
 #[derive(Clone, Copy, Debug, Default)]
@@ -216,14 +216,14 @@ fn into(drive_db: f32) -> f32 {
 /// It and [`bend`] take their functions from `libm` on every system, so the bend has the same bits everywhere.
 #[inline]
 fn area(x: f64) -> f64 {
-    x.abs() + libm::log1p(libm::exp(-2.0 * x.abs())) - std::f64::consts::LN_2
+    x.abs() + libm::log1p(libm::exp(-2.0 * x.abs())) - core::f64::consts::LN_2
 }
 
 /// The mean of `tanh` over the way from the last sample to this one.
 #[inline]
 fn bend(last: &mut Last, x: f64) -> f64 {
     let now = Last { x, area: area(x) };
-    let was = std::mem::replace(last, now);
+    let was = core::mem::replace(last, now);
     let way = x - was.x;
     if way.abs() < NEAR {
         libm::tanh(0.5 * (x + was.x))

@@ -13,7 +13,7 @@ use std::cell::Cell;
 
 use cantrips_synth::{
     Envelope, Filter, Glide, Hat, Instrument, Kick, Lfo, LfoShape, Mode, Noise, NoteId, Oscillator,
-    Param, Params, Shape, Snare, Voice,
+    Param, Params, Shape, Snare, TuningTable, Voice,
 };
 use util::{Lcg, TABLE, classic};
 
@@ -102,8 +102,18 @@ fn playing_never_allocates() {
             synth.set(control, f32::NAN);
             synth.set_at(control, random.unit(), random.below(300));
             match block % 250 {
+                50 => synth.set_tuning(TuningTable::equal_temperament(432.0)),
+                75 => {
+                    synth.set_note_pitch(NoteId(1), 67.0);
+                    synth.set_note_expression(NoteId(1), 0.7, 1.2);
+                }
                 100 => synth.set_mode(Mode::Mono),
+                125 => {
+                    synth.set_note_pitch(NoteId(2), 62.0);
+                    synth.set_note_expression(NoteId(2), 1.3, -1.0);
+                }
                 150 => synth.set_glide(random.unit()),
+                175 => synth.reseed(block as u32),
                 200 => synth.set_mode(Mode::Poly),
                 220 => synth.all_notes_off(),
                 240 => synth.all_sound_off(),
@@ -112,6 +122,8 @@ fn playing_never_allocates() {
                     for n in 0..300u64 {
                         synth.note_on(NoteId(n), 60.0, 0.5, 64);
                     }
+                    synth.set_note_pitch(NoteId(0), 64.0);
+                    synth.set_note_expression(NoteId(0), 0.5, -0.5);
                 }
                 _ => {}
             }

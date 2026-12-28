@@ -7,19 +7,29 @@
 //!   It fades for 5 ms while the new note already sounds, so no step is heard.
 //! - **Exact frames.** A note starts and ends on the frame you name, wherever that is in a block.
 //! - **One-voice playing** with glide, as on a classic solo synth.
+//! - **Microtonal tuning & per-note MPE expression.** [`Instrument::set_tuning`] maps all 128 keys to custom
+//!   frequencies; [`Instrument::set_note_pitch`] and [`Instrument::set_note_expression`] modulate pitch,
+//!   pressure/aftertouch and filter timbre independently per active voice.
+//! - **Deterministic reseeding.** [`Instrument::reseed`] resets all voice slots, noise generators and limiter
+//!   history for bit-exact game-replay resets.
 //! - **Controls.** Every value of your table reaches a new setting in 20 ms.
 //! - **A limiter** is last. Whatever a voice does, no sample leaves above the ceiling. An app that adds several
 //!   instruments up and limits their sum makes each of them [`without_limiter`](Instrument::without_limiter).
 
-use std::error::Error;
-use std::fmt;
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::error::Error;
+use core::f32::consts::TAU;
+use core::fmt;
 
 use cantrips::limiter::{Limiter, LimiterConfig};
+use cantrips::math::{exp2f, expf, round};
 use cantrips::sampler::NoteId;
 
 use crate::glide::Glide;
-use crate::param::{Param, Params};
-use crate::pitch::hz;
+use crate::param::{Param, Params, SMOOTHING, Unit};
+use crate::pitch::{TuningTable, hz};
 use crate::{RATES, rate_in_range};
 
 /// Frames worked on at a time. It does not change the output.
@@ -32,16 +42,107 @@ const FADE: f32 = 0.005;
 const MOST_NOTES: usize = 16;
 /// The most keys that one-voice playing remembers as held.
 const HELD_KEYS: usize = 8;
+/// Reference cutoff in Hz for fallback per-voice timbre filtering when the instrument table has no cutoff param.
+const FALLBACK_TIMBRE_HZ: f32 = 2_000.0;
+/// Subnormal flush floor for per-voice fallback timbre filter state.
+const SUBNORMAL_FLOOR: f32 = 1e-24;
+
+/// Compact per-slot linear smoother sharing the instrument's 20 ms smoothing frame count.
+#[derive(Clone, Copy, Debug)]
+struct SlotRamp {
+    value: f32,
+    target: f32,
+    step: f32,
+    left: u32,
+}
+
+impl SlotRamp {
+    const fn new(value: f32) -> Self {
+        Self {
+            value,
+            target: value,
+            step: 0.0,
+            left: 0,
+        }
+    }
+
+    #[inline]
+    fn jump(&mut self, value: f32) {
+        self.value = value;
+        self.target = value;
+        self.step = 0.0;
+        self.left = 0;
+    }
+
+    #[inline]
+    fn retarget(&mut self, target: f32, frames: u32) {
+        if target == self.target {
+            return;
+        }
+        self.target = target;
+        if frames == 0 {
+            self.value = target;
+            self.left = 0;
+        } else {
+            self.left = frames;
+            self.step = (target - self.value) / frames as f32;
+        }
+    }
+
+    #[inline]
+    fn is_moving(&self) -> bool {
+        self.left > 0
+    }
+
+    #[inline]
+    fn tick(&mut self) -> f32 {
+        if self.left > 0 {
+            self.left -= 1;
+            self.value = self.target - self.step * self.left as f32;
+        }
+        self.value
+    }
+}
+
+/// Finds the primary filter cutoff / colour parameter in `table`, skipping oscillator `"tune"` / `"pitch"` knobs.
+fn find_cutoff_param(table: &[Param]) -> Option<usize> {
+    let contains_ignore_case = |haystack: &str, needle: &[u8]| {
+        let bytes = haystack.as_bytes();
+        bytes.len() >= needle.len()
+            && bytes
+                .windows(needle.len())
+                .any(|w| w.eq_ignore_ascii_case(needle))
+    };
+    // First pass: explicit cutoff/filter/colour/timbre/brightness Hertz parameter.
+    for (idx, p) in table.iter().enumerate() {
+        if p.unit == Unit::Hertz
+            && (contains_ignore_case(p.id, b"cutoff")
+                || contains_ignore_case(p.id, b"filter")
+                || contains_ignore_case(p.id, b"colour")
+                || contains_ignore_case(p.id, b"color")
+                || contains_ignore_case(p.id, b"timbre")
+                || contains_ignore_case(p.id, b"bright"))
+        {
+            return Some(idx);
+        }
+    }
+    // Second pass: any Hertz parameter that is not an oscillator tuning knob.
+    table.iter().position(|p| {
+        p.unit == Unit::Hertz
+            && !contains_ignore_case(p.id, b"tune")
+            && !contains_ignore_case(p.id, b"pitch")
+    })
+}
 
 /// What the frame tells a voice about its note, at every sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Playing {
     /// The key that is down: 60.0 is middle C, and a fraction is a fraction of a semitone.
     pub key: f32,
-    /// The pitch to sound now, in the same measure. It is the key, except while one-voice playing glides
-    /// towards it.
+    /// The pitch to sound now, in the same measure. It is the key, except while a glide or per-note pitchbend
+    /// moves towards it.
     pub pitch: f32,
-    /// The same pitch as a frequency in Hz.
+    /// The same pitch as a frequency in Hz (through the active [`TuningTable`] when set).
     pub hz: f32,
     /// How hard the key was struck, above 0 and up to 1.
     pub velocity: f32,
@@ -85,6 +186,16 @@ pub trait Voice {
     /// of its release, so without this the next note on this voice would begin at the old level and on top of
     /// what the filter still held: a click.
     fn reset(&mut self);
+
+    /// Resets the voice to a deterministic initial state for `seed`, called by [`Instrument::reseed`].
+    ///
+    /// The default implementation calls [`reset`](Self::reset). Voices that hold a [`Noise`](crate::Noise)
+    /// generator or free-running oscillators should override this to reseed their noise and reset oscillator
+    /// phases for bit-exact replay.
+    fn reseed(&mut self, seed: u32) {
+        let _ = seed;
+        self.reset();
+    }
 }
 
 /// How keys become notes.
@@ -119,6 +230,23 @@ struct Slot<V> {
     order: u64,
     /// The frame the note began on, counted from the instrument's first.
     from: u64,
+    /// Per-note MPE pitch ramp (used in polyphonic pitch bends and zero-glide mono pitch bends).
+    pitch_ramp: SlotRamp,
+    /// Per-note MPE pressure / aftertouch gain ramp (`1.0` neutral).
+    pressure_ramp: SlotRamp,
+    /// Per-note MPE timbre shift in octaves (`0.0` neutral).
+    timbre_ramp: SlotRamp,
+    /// Fallback 1-pole stereo filter state used only when the instrument table has no cutoff `Param`.
+    timbre_lp: [f32; 2],
+}
+
+impl<V> Slot<V> {
+    fn reset_expression(&mut self, key: f32) {
+        self.pitch_ramp.jump(key);
+        self.pressure_ramp.jump(1.0);
+        self.timbre_ramp.jump(0.0);
+        self.timbre_lp = [0.0; 2];
+    }
 }
 
 /// Something that waits for its frame.
@@ -136,6 +264,14 @@ enum What {
     NoteOn { id: NoteId, key: f32, velocity: f32 },
     /// A key goes up.
     NoteOff { id: NoteId },
+    /// Per-note MPE pitch target update.
+    NotePitch { id: NoteId, key: f32 },
+    /// Per-note MPE pressure & timbre expression update.
+    NoteExpression {
+        id: NoteId,
+        pressure: Option<f32>,
+        timbre_octaves: Option<f32>,
+    },
     /// The note with this number ends: its key went up before the note was as long as the shortest may be.
     End { order: u64 },
 }
@@ -156,6 +292,10 @@ pub struct Instrument<V> {
     params: Params,
     /// The controls' values for each frame of a chunk, row after row.
     controls: Box<[f32]>,
+    /// Pre-allocated single-row scratch slice for per-voice MPE timbre cutoff modulation.
+    voice_controls: Box<[f32]>,
+    /// Index of the filter cutoff / colour parameter in `params.table()`, if any.
+    cutoff_param: Option<usize>,
     /// How many rows of `controls` hold the values the controls rest at.
     rested: usize,
     slots: Box<[Slot<V>]>,
@@ -163,8 +303,12 @@ pub struct Instrument<V> {
     notes: usize,
     queue: Vec<Event>,
     mode: Mode,
+    /// Custom microtonal tuning table (`None` uses default 440 Hz 12-TET [`hz`]).
+    tuning: Option<TuningTable>,
     /// The pitch of one-voice playing.
     glide: Glide,
+    /// Frames of 20 ms per-note MPE expression smoothing.
+    smooth_frames: u32,
     /// One-voice playing: the keys that are down, the newest last, and the slot that sounds.
     held: [(NoteId, f32); HELD_KEYS],
     held_count: usize,
@@ -237,18 +381,27 @@ impl<V: Voice> Instrument<V> {
                 note: silent,
                 order: 0,
                 from: 0,
+                pitch_ramp: SlotRamp::new(60.0),
+                pressure_ramp: SlotRamp::new(1.0),
+                timbre_ramp: SlotRamp::new(0.0),
+                timbre_lp: [0.0; 2],
             })
             .collect();
+        let r = rate_in_range(rate);
         Ok(Self {
             rate,
             params: Params::new(rate, table),
             controls: vec![0.0; CHUNK * table.len()].into(),
+            voice_controls: vec![0.0; table.len()].into(),
+            cutoff_param: find_cutoff_param(table),
             rested: 0,
             slots,
             notes,
             queue: Vec::with_capacity(QUEUE),
             mode: Mode::Poly,
+            tuning: None,
             glide: Glide::new(rate, 0.0, 60.0),
+            smooth_frames: ((SMOOTHING * r + 0.5) as u32).max(1),
             held: [(NoteId(0), 0.0); HELD_KEYS],
             held_count: 0,
             lead: None,
@@ -256,7 +409,7 @@ impl<V: Voice> Instrument<V> {
                 Limiter::new(rate, 2, LimiterConfig::SAFETY)
                     .expect("a limiter has 1 to 8 channels"),
             ),
-            fade_frames: ((FADE * rate_in_range(rate)) as u32).max(1),
+            fade_frames: ((FADE * r) as u32).max(1),
             order: 0,
             now: 0,
             shortest: u64::from(rate) / 50,
@@ -279,6 +432,106 @@ impl<V: Voice> Instrument<V> {
     pub fn without_limiter(mut self) -> Self {
         self.limiter = None;
         self
+    }
+
+    /// Installs a custom microtonal [`TuningTable`] mapping MIDI keys `0..=127` (and fractional pitches) to Hz.
+    ///
+    /// Active notes update their target frequency immediately without allocating.
+    pub fn set_tuning(&mut self, tuning: TuningTable) {
+        self.tuning = Some(tuning);
+        for slot in &mut self.slots {
+            if slot.state != State::Free {
+                slot.note.hz = tuning.hz(slot.note.pitch);
+            }
+        }
+    }
+
+    /// Smoothly retargets the pitch of active note `id` to `key` (in MIDI key units, clamped to `0.0..=127.0`)
+    /// over 20 ms for MPE per-note pitchbend, without affecting other sounding notes.
+    ///
+    /// Non-finite `key` values and unknown note IDs are ignored. Does not allocate.
+    pub fn set_note_pitch(&mut self, id: NoteId, key: f32) {
+        if !key.is_finite() {
+            return;
+        }
+        let key = key.clamp(0.0, 127.0);
+        if !self.wait(0, What::NotePitch { id, key }) {
+            self.apply_note_pitch(id, key);
+        }
+    }
+
+    /// Smoothly modulates per-note MPE expression for active note `id` over 20 ms:
+    ///
+    /// - `pressure` (`0.0..=4.0`, where `1.0` is neutral unity gain) scales the voice's output level / aftertouch.
+    /// - `timbre_octaves` (`-6.0..=6.0`, where `0.0` is neutral) shifts the voice's filter cutoff in octaves
+    ///   (`2^timbre_octaves`), independently of every other active voice.
+    ///
+    /// Non-finite arguments are ignored. Does not allocate.
+    pub fn set_note_expression(&mut self, id: NoteId, pressure: f32, timbre_octaves: f32) {
+        let p = pressure.is_finite().then(|| pressure.clamp(0.0, 4.0));
+        let t = timbre_octaves
+            .is_finite()
+            .then(|| timbre_octaves.clamp(-6.0, 6.0));
+        if p.is_none() && t.is_none() {
+            return;
+        }
+        let event = What::NoteExpression {
+            id,
+            pressure: p,
+            timbre_octaves: t,
+        };
+        if !self.wait(0, event) {
+            self.apply_note_expression(id, p, t);
+        }
+    }
+
+    /// Resets the entire instrument—all voices, their internal noise PRNGs, pending events, glides and the
+    /// output limiter—to a 100% deterministic initial state seeded from `seed`.
+    ///
+    /// Calling `reseed(seed)` before replaying the same sequence of events and controls produces bit-identical
+    /// audio output every time, with zero heap allocations.
+    pub fn reseed(&mut self, seed: u32) {
+        self.queue.clear();
+        self.held = [(NoteId(0), 0.0); HELD_KEYS];
+        self.held_count = 0;
+        self.lead = None;
+        self.glide.jump(60.0);
+        self.params.snap();
+        self.rested = 0;
+        self.order = 0;
+        self.now = 0;
+        self.faults = 0;
+        self.taken_away = 0;
+        if let Some(limiter) = &mut self.limiter {
+            limiter.reset();
+        }
+        let default_hz = match &self.tuning {
+            Some(tuning) => tuning.hz(60.0),
+            None => hz(60.0),
+        };
+        let silent = Playing {
+            key: 60.0,
+            pitch: 60.0,
+            hz: default_hz,
+            velocity: 1.0,
+        };
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            slot.voice.reseed(seed.wrapping_add(index as u32));
+            slot.state = State::Free;
+            slot.id = NoteId(0);
+            slot.note = silent;
+            slot.order = 0;
+            slot.from = 0;
+            slot.reset_expression(60.0);
+        }
+    }
+
+    #[inline]
+    fn key_to_hz(&self, pitch: f32) -> f32 {
+        match &self.tuning {
+            Some(tuning) => tuning.hz(pitch),
+            None => hz(pitch),
+        }
     }
 
     /// Starts a note `frame` frames into the next block, or later if `frame` is beyond that block.
@@ -318,8 +571,7 @@ impl<V: Voice> Instrument<V> {
     /// from `cantrips::held::Held`.
     pub fn set_shortest_note(&mut self, seconds: f32) {
         if !seconds.is_nan() {
-            self.shortest =
-                (f64::from(seconds.clamp(0.0, 1.0)) * f64::from(self.rate)).round() as u64;
+            self.shortest = round(f64::from(seconds.clamp(0.0, 1.0)) * f64::from(self.rate)) as u64;
         }
     }
 
@@ -548,6 +800,15 @@ impl<V: Voice> Instrument<V> {
                 }
             }
             (What::NoteOff { id }, Mode::Mono) => self.mono_off(id, done),
+            (What::NotePitch { id, key }, _) => self.apply_note_pitch(id, key),
+            (
+                What::NoteExpression {
+                    id,
+                    pressure,
+                    timbre_octaves,
+                },
+                _,
+            ) => self.apply_note_expression(id, pressure, timbre_octaves),
             (What::End { order }, _) => {
                 // A note that began in the meantime has another number, also in the same voice.
                 let slot = self.slots.iter_mut().find(|slot| slot.order == order);
@@ -555,6 +816,85 @@ impl<V: Voice> Instrument<V> {
                     slot.voice.release();
                     slot.state = State::Released;
                 }
+            }
+        }
+    }
+
+    fn active_slot_for(&mut self, id: NoteId) -> Option<&mut Slot<V>> {
+        // Prefer a currently held note with `id`, falling back to a released note with `id`.
+        if let Some(idx) = self
+            .slots
+            .iter()
+            .position(|slot| slot.state == State::Held && slot.id == id)
+        {
+            return Some(&mut self.slots[idx]);
+        }
+        self.slots
+            .iter_mut()
+            .filter(|slot| slot.state == State::Released && slot.id == id)
+            .max_by_key(|slot| slot.order)
+    }
+
+    fn apply_note_pitch(&mut self, id: NoteId, key: f32) {
+        let smooth = self.smooth_frames;
+        match self.mode {
+            Mode::Poly => {
+                if let Some(slot) = self.active_slot_for(id) {
+                    slot.note.key = key;
+                    slot.pitch_ramp.retarget(key, smooth);
+                }
+            }
+            Mode::Mono => {
+                for (held_id, held_key) in &mut self.held[..self.held_count] {
+                    if *held_id == id {
+                        *held_key = key;
+                    }
+                }
+                let is_active_mono = (self.held_count > 0
+                    && self.held[self.held_count - 1].0 == id)
+                    || (self.held_count == 0
+                        && self.lead.is_some_and(|idx| self.slots[idx].id == id));
+                if is_active_mono && let Some(idx) = self.lead {
+                    let slot = &mut self.slots[idx];
+                    if matches!(slot.state, State::Held | State::Released) {
+                        slot.note.key = key;
+                        slot.pitch_ramp.retarget(key, smooth);
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_note_expression(
+        &mut self,
+        id: NoteId,
+        pressure: Option<f32>,
+        timbre_octaves: Option<f32>,
+    ) {
+        let smooth = self.smooth_frames;
+        let slot = match self.mode {
+            Mode::Poly => self.active_slot_for(id),
+            Mode::Mono => {
+                let matches_mono = self.held[..self.held_count]
+                    .iter()
+                    .any(|(held_id, _)| *held_id == id)
+                    || self.lead.is_some_and(|idx| self.slots[idx].id == id);
+                if matches_mono {
+                    self.lead.and_then(|idx| {
+                        let s = &mut self.slots[idx];
+                        matches!(s.state, State::Held | State::Released).then_some(s)
+                    })
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(slot) = slot {
+            if let Some(p) = pressure {
+                slot.pressure_ramp.retarget(p, smooth);
+            }
+            if let Some(t) = timbre_octaves {
+                slot.timbre_ramp.retarget(t, smooth);
             }
         }
     }
@@ -596,7 +936,7 @@ impl<V: Voice> Instrument<V> {
         let note = Playing {
             key,
             pitch: key,
-            hz: hz(key),
+            hz: self.key_to_hz(key),
             velocity,
         };
         self.start(index, id, note, now);
@@ -616,7 +956,10 @@ impl<V: Voice> Instrument<V> {
 
         match self.lead.map(|index| (index, self.slots[index].state)) {
             // A key is held already: only the pitch changes, and the glide takes it there.
-            Some((index, State::Held)) if !none_down => self.slots[index].note.key = key,
+            Some((index, State::Held)) if !none_down => {
+                self.slots[index].note.key = key;
+                self.slots[index].pitch_ramp.jump(key);
+            }
             other => {
                 // A new note. If the last one still rings, it goes on in the same voice and glides from there.
                 let index = match other {
@@ -630,7 +973,7 @@ impl<V: Voice> Instrument<V> {
                 let note = Playing {
                     key,
                     pitch,
-                    hz: hz(pitch),
+                    hz: self.key_to_hz(pitch),
                     velocity,
                 };
                 self.start(index, id, note, now);
@@ -654,7 +997,9 @@ impl<V: Voice> Instrument<V> {
         }
         if self.held_count > 0 {
             // Back to the newest key that is still down.
-            slot.note.key = self.held[self.held_count - 1].1;
+            let back_key = self.held[self.held_count - 1].1;
+            slot.note.key = back_key;
+            slot.pitch_ramp.jump(back_key);
         } else {
             self.end(index, done);
         }
@@ -687,6 +1032,7 @@ impl<V: Voice> Instrument<V> {
     fn start(&mut self, index: usize, id: NoteId, note: Playing, now: u64) {
         self.order += 1;
         let slot = &mut self.slots[index];
+        slot.reset_expression(note.pitch);
         slot.voice.start(&note);
         slot.state = State::Held;
         slot.id = id;
@@ -703,7 +1049,10 @@ impl<V: Voice> Instrument<V> {
             // The quietest whose key is up, or else the oldest.
             let quietest = slots()
                 .filter(|(_, slot)| slot.state == State::Released)
-                .min_by(|(_, a), (_, b)| a.voice.level().total_cmp(&b.voice.level()));
+                .min_by(|(_, a), (_, b)| {
+                    (a.voice.level() * a.pressure_ramp.value)
+                        .total_cmp(&(b.voice.level() * b.pressure_ramp.value))
+                });
             let oldest = || {
                 slots()
                     .filter(|(_, slot)| slot.state == State::Held)
@@ -748,27 +1097,95 @@ impl<V: Voice> Instrument<V> {
         }
 
         let fade_frames = self.fade_frames as f32;
+        let rate_f = rate_in_range(self.rate);
+        let cutoff_param = self.cutoff_param;
+        let cutoff_meta = cutoff_param.map(|idx| self.params.table()[idx]);
+        let tuning = self.tuning;
+
         for (index, slot) in self.slots.iter_mut().enumerate() {
             if slot.state == State::Free {
                 continue;
             }
-            let glides = self.mode == Mode::Mono && self.lead == Some(index);
+            let mono_lead = self.mode == Mode::Mono && self.lead == Some(index);
             for frame in 0..frames {
-                if glides {
-                    let pitch = self.glide.tick(slot.note.key);
+                if mono_lead {
+                    let pitch = if slot.pitch_ramp.is_moving() && !self.glide.is_moving() {
+                        let p = slot.pitch_ramp.tick();
+                        self.glide.jump(p);
+                        p
+                    } else {
+                        self.glide.tick(slot.note.key)
+                    };
                     if pitch != slot.note.pitch {
                         slot.note.pitch = pitch;
-                        slot.note.hz = hz(pitch);
+                        slot.note.hz = match &tuning {
+                            Some(t) => t.hz(pitch),
+                            None => hz(pitch),
+                        };
+                    }
+                } else if slot.pitch_ramp.is_moving() || slot.note.pitch != slot.note.key {
+                    let pitch = slot.pitch_ramp.tick();
+                    if pitch != slot.note.pitch {
+                        slot.note.pitch = pitch;
+                        slot.note.hz = match &tuning {
+                            Some(t) => t.hz(pitch),
+                            None => hz(pitch),
+                        };
                     }
                 }
-                let controls = &self.controls[frame * width..(frame + 1) * width];
-                let [l, r] = slot.voice.tick(&slot.note, controls);
+
+                let pressure = slot.pressure_ramp.tick();
+                let timbre = slot.timbre_ramp.tick();
+
+                let base_controls = &self.controls[frame * width..(frame + 1) * width];
+                let [mut l, mut r] = if timbre != 0.0
+                    && let (Some(c_idx), Some(meta)) = (cutoff_param, cutoff_meta)
+                {
+                    self.voice_controls.copy_from_slice(base_controls);
+                    self.voice_controls[c_idx] =
+                        meta.in_range(base_controls[c_idx] * exp2f(timbre));
+                    slot.voice.tick(&slot.note, &self.voice_controls)
+                } else {
+                    slot.voice.tick(&slot.note, base_controls)
+                };
+
                 if !(l.is_finite() && r.is_finite()) {
                     self.faults += 1;
                     slot.voice.reset();
                     slot.state = State::Free;
                     break;
                 }
+
+                // Fallback per-voice timbre filter when the instrument table has no cutoff parameter.
+                if timbre != 0.0 && cutoff_param.is_none() {
+                    let fc = (FALLBACK_TIMBRE_HZ * exp2f(timbre)).clamp(20.0, 0.45 * rate_f);
+                    let pole = expf(-TAU * fc / rate_f);
+                    let one_minus_p = 1.0 - pole;
+                    let mut lp0 = one_minus_p * l + pole * slot.timbre_lp[0];
+                    let mut lp1 = one_minus_p * r + pole * slot.timbre_lp[1];
+                    if lp0.abs() < SUBNORMAL_FLOOR {
+                        lp0 = 0.0;
+                    }
+                    if lp1.abs() < SUBNORMAL_FLOOR {
+                        lp1 = 0.0;
+                    }
+                    slot.timbre_lp = [lp0, lp1];
+                    if timbre < 0.0 {
+                        let mix = (-timbre).min(1.0);
+                        l += mix * (lp0 - l);
+                        r += mix * (lp1 - r);
+                    } else {
+                        let boost = exp2f(timbre.min(3.0)) - 1.0;
+                        l += boost * (l - lp0);
+                        r += boost * (r - lp1);
+                    }
+                }
+
+                if pressure != 1.0 {
+                    l *= pressure;
+                    r *= pressure;
+                }
+
                 match slot.state {
                     State::Fading(remaining) => {
                         // From 1 down to 0 along a curve that is flat at both ends.

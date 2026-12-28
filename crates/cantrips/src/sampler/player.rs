@@ -1449,7 +1449,7 @@ pub(crate) fn prepare<S: Source + ?Sized>(
     let edge_out = ms_to_frames(config.edge_fade_ms, rate);
     let edge_snd = ms_to_frames(config.edge_fade_ms, sound_rate.unwrap_or(rate));
     let edge = edge_snd
-        .max((edge_out as f64 * pitch.step).ceil() as u64)
+        .max(crate::math::ceil(edge_out as f64 * pitch.step) as u64)
         .min(len);
     let fade_in = if start > 0 { edge } else { 0 };
     let plain_fs = if end < frames { len - edge } else { len };
@@ -1688,7 +1688,7 @@ impl<S> Player<S> {
     /// sound would jump. One-shots ignore it.
     pub(crate) fn set_loop(&mut self, looping: Option<Loop>, cross: u64) {
         if self.is_active() && !self.one_shot {
-            let cross = (cross as f64 * self.eng.motion.pitch.step).ceil() as u64;
+            let cross = crate::math::ceil(cross as f64 * self.eng.motion.pitch.step) as u64;
             let released = self.env.released();
             self.eng.stream.set_loop(looping, cross, released);
         }

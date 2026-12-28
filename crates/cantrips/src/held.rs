@@ -81,7 +81,7 @@ impl<N: Copy> Held<N> {
     /// come in the order in which they end, and of two that end together the lower key comes first.
     pub fn over(&mut self, now: u64, frames: usize) -> impl Iterator<Item = (N, usize)> {
         let end = now.saturating_add(frames as u64);
-        std::iter::from_fn(move || {
+        core::iter::from_fn(move || {
             let next = (self.keys.iter_mut())
                 .filter(|key| ends(key).is_some_and(|until| until < end))
                 .min_by_key(|key| ends(key))?;

@@ -10,8 +10,11 @@
 //! - Hogenauer, "An Economical Class of Digital Filters for Decimation and
 //!   Interpolation", IEEE Trans. ASSP 29(2), 1981.
 
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt;
+
 use crate::math;
-use std::fmt;
 
 /// Frames handled per pass. Does not affect the output.
 const CHUNK: usize = 64;
@@ -84,7 +87,7 @@ impl fmt::Display for LimiterError {
     }
 }
 
-impl std::error::Error for LimiterError {}
+impl core::error::Error for LimiterError {}
 
 /// Keeps every output sample at or below a ceiling.
 ///

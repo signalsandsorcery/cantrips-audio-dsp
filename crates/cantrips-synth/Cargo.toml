@@ -13,8 +13,11 @@ publish.workspace = true
 readme = "README.md"
 
 [features]
+default = ["std"]
+# Use the standard library. Disable for bare-metal `#![no_std] + alloc` targets.
+std = ["cantrips/std"]
 # The same maths on every platform, so each one gives the same bits. See `cantrips`.
 portable-math = ["cantrips/portable-math"]
 
 [dependencies]
-cantrips = { path = "../cantrips", version = "0.8.0" }
+cantrips = { path = "../cantrips", version = "0.8.0", default-features = false }

@@ -1,5 +1,9 @@
 //! Portable, bounded dual-oscillator MIDI synthesizer. No host clock or audio device.
+use alloc::vec::Vec;
+use core::f32::consts::TAU;
+
 use crate::biquad::{Biquad, BiquadConfig, BiquadMode};
+use crate::math::fract;
 
 /// Oscillator shape.
 #[derive(Clone, Copy)]
@@ -33,7 +37,7 @@ impl Wave {
     #[inline(always)]
     fn sample(self, p: f32, d: f32) -> f32 {
         match self {
-            Self::Sine => libm::sinf(p * std::f32::consts::TAU),
+            Self::Sine => libm::sinf(p * TAU),
             Self::Triangle => 1. - 4. * (p - 0.5).abs(),
             Self::Saw => 2. * p - 1. - edge(p, d),
             Self::Square => (if p < 0.5 { 1. } else { -1. }) + edge(p, d) - edge(wrap(p + 0.5), d),
@@ -138,11 +142,9 @@ impl Controls {
                     });
             }
             if p.vibrato[1] != 0. {
-                let vib_phase = ((age as f64 / f64::from(sample_rate)) * f64::from(p.vibrato[0]))
-                    .fract() as f32;
-                self.vibrato[i] = libm::exp2f(
-                    libm::sinf(std::f32::consts::TAU * vib_phase) * p.vibrato[1] / 1200.,
-                );
+                let vib_phase =
+                    fract((age as f64 / f64::from(sample_rate)) * f64::from(p.vibrato[0])) as f32;
+                self.vibrato[i] = libm::exp2f(libm::sinf(TAU * vib_phase) * p.vibrato[1] / 1200.);
             }
         }
         len
@@ -289,6 +291,8 @@ impl Synth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::prelude::v1::*;
+    use std::vec;
     fn patch() -> Patch {
         Patch {
             waves: [Wave::Sine, Wave::Saw],

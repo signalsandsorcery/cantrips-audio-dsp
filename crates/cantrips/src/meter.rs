@@ -21,17 +21,22 @@
 //! to another thread, such as the one that draws, with no lock and no peak
 //! lost on the way.
 
+use alloc::vec;
+use alloc::vec::Vec;
+use core::f64::consts::{LOG10_2, LOG10_E, PI};
+use core::fmt;
+
 use crate::math::{cosf, exp10, lnf, powf, sinf};
 
 mod ballistics;
 mod block;
+#[cfg(target_has_atomic = "32")]
 mod link;
 
 pub use ballistics::{Ballistics, BallisticsConfig, Coefficients, Reading};
 pub use block::{WholeLevel, peak, peak_and_mean_square};
+#[cfg(target_has_atomic = "32")]
 pub use link::{LevelReader, LevelWriter, level_link};
-use std::f64::consts::{LOG10_2, LOG10_E, PI};
-use std::fmt;
 
 /// The most channels a meter accepts.
 pub const MAX_CHANNELS: usize = 8;
@@ -88,7 +93,7 @@ impl fmt::Display for MeterError {
     }
 }
 
-impl std::error::Error for MeterError {}
+impl core::error::Error for MeterError {}
 
 // ---------------------------------------------------------------- shared parts
 
@@ -368,7 +373,7 @@ impl LevelMeter {
         self.channels
             .get_mut(channel)
             .map_or(f32::NEG_INFINITY, |channel| {
-                amplitude_to_db(f64::from(std::mem::take(&mut channel.peak)))
+                amplitude_to_db(f64::from(core::mem::take(&mut channel.peak)))
             })
     }
 
@@ -571,7 +576,7 @@ impl TruePeakMeter {
         self.channels
             .get_mut(channel)
             .map_or(f32::NEG_INFINITY, |channel| {
-                amplitude_to_db(std::mem::take(&mut channel.peak))
+                amplitude_to_db(core::mem::take(&mut channel.peak))
             })
     }
 
@@ -831,7 +836,7 @@ impl WeightedChannel {
                 *value = 0.0;
             }
         }
-        self.weight * std::mem::take(&mut self.energy)
+        self.weight * core::mem::take(&mut self.energy)
     }
 }
 
@@ -1051,7 +1056,7 @@ impl LoudnessMeter {
         self.max_momentary = self.max_momentary.max(self.momentary);
         self.max_short_term = self.max_short_term.max(self.short_term);
 
-        if std::mem::take(&mut self.step_paused) {
+        if core::mem::take(&mut self.step_paused) {
             self.running_steps = 0;
             return;
         }

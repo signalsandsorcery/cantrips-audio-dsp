@@ -9,7 +9,7 @@
 //! fixed `Q` of 0.7071.
 
 use crate::biquad::{Biquad, BiquadConfig, BiquadMode};
-use std::fmt;
+use core::fmt;
 
 /// The most bands an [`Equalizer`] has.
 pub const MAX_BANDS: usize = 8;
@@ -51,7 +51,7 @@ impl fmt::Display for EqError {
     }
 }
 
-impl std::error::Error for EqError {}
+impl core::error::Error for EqError {}
 
 /// `b0 b1 b2 a1 a2`.
 type Coefficients = [f64; 5];
@@ -126,7 +126,7 @@ impl Band {
             left => self.at(left, glide(rate)),
         };
         let next = design(rate, next);
-        self.slope = std::array::from_fn(|i| (next[i] - self.now[i]) / f64::from(step));
+        self.slope = core::array::from_fn(|i| (next[i] - self.now[i]) / f64::from(step));
     }
 
     /// The band over one pair of channels.
@@ -236,7 +236,7 @@ impl Equalizer {
     fn in_range(&self, mut c: BiquadConfig) -> BiquadConfig {
         let or = |x: f64, d: f64| if x.is_finite() { x } else { d };
         c.freq_hz = or(c.freq_hz, 1000.0).clamp(10.0, f64::from(self.sample_rate) * 0.49);
-        c.q = or(c.q, std::f64::consts::FRAC_1_SQRT_2).clamp(0.1, 20.0);
+        c.q = or(c.q, core::f64::consts::FRAC_1_SQRT_2).clamp(0.1, 20.0);
         if let Some(g) = gain_db(&mut c.mode) {
             *g = or(*g, 0.0).clamp(-48.0, 48.0);
         }
@@ -257,7 +257,7 @@ impl Equalizer {
         }
         let config = self.in_range(config);
         let b = &mut self.bands[band];
-        if std::mem::discriminant(&b.to.mode) != std::mem::discriminant(&config.mode) {
+        if core::mem::discriminant(&b.to.mode) != core::mem::discriminant(&config.mode) {
             return Err(EqError::Kind);
         }
         if !self.started {

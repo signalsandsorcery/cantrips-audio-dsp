@@ -30,8 +30,13 @@
 //!
 //! Nothing allocates, locks or waits after `new`. The output does not depend on the block size. A value from
 //! outside that is not a number is ignored or becomes silence.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 mod click;
 mod drum;
@@ -59,7 +64,7 @@ pub use kick::Kick;
 pub use noise::Noise;
 pub use oscillator::{Oscillator, Shape};
 pub use param::{Curve, Param, Params, Unit};
-pub use pitch::{hz, ratio};
+pub use pitch::{TuningTable, hz, ratio};
 pub use render::{LONGEST, Note, render};
 pub use snare::Snare;
 

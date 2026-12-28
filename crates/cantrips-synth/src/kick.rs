@@ -164,4 +164,10 @@ impl Voice for Kick {
         self.lid.reset();
         self.pulse = 0;
     }
+
+    fn reseed(&mut self, _seed: u32) {
+        self.reset();
+        self.tone.reset();
+        self.bend = 0.0;
+    }
 }

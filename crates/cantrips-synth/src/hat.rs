@@ -33,6 +33,8 @@
 //!   highest the sound has anyway.
 //! - The key does not change the drum.
 
+use cantrips::math::sqrtf;
+
 use crate::drum::{FULL_RATE_HZ, Hiss, PEAK, RISE, control, top};
 use crate::{
     Envelope, Filter, FilterMode, Oscillator, Param, Playing, Shape, Unit, Voice, rate_in_range,
@@ -137,7 +139,7 @@ impl Voice for Hat {
         };
         // The square roots keep the whole as loud on the way from one to the other: the two have nothing in
         // common, so their powers add.
-        let body = (1.0 - metal).sqrt() * self.hiss.tick() + metal.sqrt() * METAL_GAIN * squares;
+        let body = sqrtf(1.0 - metal) * self.hiss.tick() + sqrtf(metal) * METAL_GAIN * squares;
         let body = self.band.iter_mut().fold(body, |sound, stage| {
             stage.set(colour, core::f32::consts::FRAC_1_SQRT_2);
             stage.tick(sound)
@@ -161,5 +163,13 @@ impl Voice for Hat {
             stage.reset();
         }
         self.top.reset();
+    }
+
+    fn reseed(&mut self, seed: u32) {
+        self.reset();
+        for square in &mut self.metal {
+            square.reset();
+        }
+        self.hiss.reseed(seed);
     }
 }

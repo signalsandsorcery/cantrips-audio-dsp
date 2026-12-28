@@ -138,4 +138,11 @@ impl Voice for Snare {
         self.band.reset();
         self.top.reset();
     }
+
+    fn reseed(&mut self, seed: u32) {
+        self.reset();
+        self.low.reset();
+        self.high.reset();
+        self.hiss.reseed(seed);
+    }
 }

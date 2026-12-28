@@ -4,7 +4,9 @@
 //! a test that moves every control, and a voice that reads a value all use this one table, so they cannot
 //! disagree. A control's number is its place in the table.
 
-use cantrips::math::{expf, lnf};
+use alloc::boxed::Box;
+
+use cantrips::math::{expf, lnf, roundf};
 
 use crate::glide::Glide;
 
@@ -145,7 +147,7 @@ impl Param {
             Curve::Log if self.min > 0.0 && self.max > 0.0 => {
                 self.min * expf(position * lnf(self.max / self.min))
             }
-            Curve::Steps => (self.min + position * (self.max - self.min)).round(),
+            Curve::Steps => roundf(self.min + position * (self.max - self.min)),
             _ => self.min + position * (self.max - self.min),
         };
         // The ends are exact, whatever the last bit of the maths says.
@@ -185,7 +187,7 @@ impl Param {
         let (low, high) = (self.min.min(self.max), self.min.max(self.max));
         let value = value.clamp(low, high);
         if self.curve == Curve::Steps {
-            value.round()
+            roundf(value)
         } else {
             value
         }
@@ -322,5 +324,20 @@ impl Params {
             }
         }
         &self.values
+    }
+
+    /// Snaps every control to its target and clears the started state so changes before the next frame hold at once.
+    pub(crate) fn snap(&mut self) {
+        for ((value, glide), &target) in self
+            .values
+            .iter_mut()
+            .zip(self.glides.iter_mut())
+            .zip(self.targets.iter())
+        {
+            glide.jump(target);
+            *value = target;
+        }
+        self.moving = 0;
+        self.started = false;
     }
 }

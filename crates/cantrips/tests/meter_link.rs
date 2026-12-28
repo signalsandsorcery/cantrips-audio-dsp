@@ -1,4 +1,5 @@
 //! A level on its way from the thread that measures to the thread that shows.
+#![cfg(target_has_atomic = "32")]
 
 use cantrips::meter::{LevelConfig, LevelMeter, MAX_CHANNELS, level_link};
 

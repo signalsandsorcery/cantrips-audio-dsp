@@ -5,6 +5,8 @@
 //! Callers that want NaN, infinite or very small samples to count as 0 replace
 //! them first.
 
+use crate::math::{fmaf, sqrt};
+
 /// The largest magnitude in `x`, or 0 for an empty slice.
 ///
 /// Folds `max(|x|)` from 0 in order. Since `f32::max` ignores NaN, the result
@@ -28,7 +30,7 @@ pub fn peak_and_mean_square(x: &[f32]) -> (f32, f32) {
     let mut sum = 0.0_f32;
     for &v in x {
         p = p.max(v.abs());
-        sum = v.mul_add(v, sum);
+        sum = fmaf(v, v, sum);
     }
     let ms = if x.is_empty() {
         0.0
@@ -102,7 +104,7 @@ impl WholeLevel {
         if self.count == 0 {
             0.0
         } else {
-            (self.sum_squares / self.count as f64).sqrt() as f32
+            sqrt(self.sum_squares / self.count as f64) as f32
         }
     }
 }

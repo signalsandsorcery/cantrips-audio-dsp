@@ -20,6 +20,9 @@
 //! exactly that frame. Straight lines between two frames would be cheaper, but they dull the top of the sound, and by an
 //! amount that changes as the delay moves.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::gain::{DEFAULT_GLIDE_MS, Glide};
 
 /// Reference fade length at 48 kHz when moving from one delay time to another.
@@ -265,8 +268,10 @@ impl StereoDelay {
                 self.lp_r + c * (self.lp_l - self.lp_r),
             )
         };
-        self.buf_l[self.write_pos] = to_l + back_l * self.feedback;
-        self.buf_r[self.write_pos] = to_r + back_r * self.feedback;
+        let fb_l = to_l + back_l * self.feedback;
+        let fb_r = to_r + back_r * self.feedback;
+        self.buf_l[self.write_pos] = if fb_l.abs() < 1e-24 { 0.0 } else { fb_l };
+        self.buf_r[self.write_pos] = if fb_r.abs() < 1e-24 { 0.0 } else { fb_r };
         self.write_pos = (self.write_pos + 1) % cap;
 
         let dry = 1.0 - self.mix;
@@ -401,6 +406,8 @@ impl DelayLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::prelude::v1::*;
+    use std::{println, vec};
 
     #[test]
     fn delay_places_impulse_at_exact_offset_and_decays_with_feedback() {

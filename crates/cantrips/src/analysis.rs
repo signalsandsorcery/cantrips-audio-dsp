@@ -28,7 +28,9 @@
 //! # Ok::<(), cantrips::meter::MeterError>(())
 //! ```
 
-use std::ops::Range;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::math::exp10;
 use crate::meter::{LoudnessMeter, MeterError, check_block, check_setup, clean};

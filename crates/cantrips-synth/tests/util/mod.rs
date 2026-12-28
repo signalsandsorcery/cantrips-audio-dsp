@@ -298,6 +298,11 @@ impl Voice for Classic {
         self.filter.reset();
         self.osc.reset(); // not needed for the sound, but a test compares this voice with a new one
     }
+
+    fn reseed(&mut self, seed: u32) {
+        self.reset();
+        self.noise.reseed(seed);
+    }
 }
 
 /// An instrument of [`Classic`] voices.

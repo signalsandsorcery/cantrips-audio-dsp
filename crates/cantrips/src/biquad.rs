@@ -178,9 +178,14 @@ impl Biquad {
         let y = self.b0 * x + self.z1;
         let z1 = self.b1 * x - self.a1 * y + self.z2;
         let z2 = self.b2 * x - self.a2 * y;
-        self.z1 = if z1.abs() < 1e-24 { 0.0 } else { z1 };
-        self.z2 = if z2.abs() < 1e-24 { 0.0 } else { z2 };
-        y as f32
+        if z1.abs() < 1e-24 && z2.abs() < 1e-24 {
+            self.z1 = 0.0;
+            self.z2 = 0.0;
+        } else {
+            self.z1 = z1;
+            self.z2 = z2;
+        }
+        if y.abs() < 1e-30 { 0.0 } else { y as f32 }
     }
 
     /// Processes a mono buffer in-place with zero allocations.
@@ -194,6 +199,7 @@ impl Biquad {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::prelude::v1::*;
 
     fn rms(buf: &[f32]) -> f32 {
         let sum: f64 = buf.iter().map(|&s| f64::from(s) * f64::from(s)).sum();

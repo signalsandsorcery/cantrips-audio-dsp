@@ -4,6 +4,7 @@
 use cantrips::math;
 
 const PORTABLE: bool = cfg!(any(
+    not(feature = "std"),
     feature = "portable-math",
     not(any(
         target_os = "macos",
