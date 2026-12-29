@@ -26,7 +26,7 @@ pub(crate) const PHASES: usize = 512;
 pub(crate) const TAPS: usize = 32;
 const HALF: usize = TAPS / 2;
 /// The index of the window's edge, where `h(16) = 0`.
-const EDGE: usize = HALF * PHASES;
+pub(crate) const EDGE: usize = HALF * PHASES;
 /// Bands of the prefilter.
 pub(crate) const BANDS: usize = 64;
 /// Taps of a prefilter.
@@ -240,6 +240,11 @@ const fn build_pre2() -> [[f32; PRE2_TAPS]; BANDS + 1] {
 #[allow(long_running_const_eval)]
 #[allow(clippy::large_const_arrays)]
 const H1_VALUES: [f32; EDGE + 2] = build_h1();
+
+/// Flat half-wing table `h(j / PHASES)` for j in `0..=EDGE`, with trailing zero. 32 KB.
+#[allow(long_running_const_eval)]
+#[allow(clippy::large_const_arrays)]
+pub(crate) static H1: [f32; EDGE + 2] = H1_VALUES;
 
 /// `ROWS[ip][k] = h(15 − k + ip/512)` for ip in 0..=512. 64 KB.
 #[allow(long_running_const_eval)]

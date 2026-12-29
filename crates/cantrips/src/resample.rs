@@ -54,6 +54,8 @@ const TABLE_PHASES: usize = 512;
 const POLY_UNIT_PHASES: usize = 512;
 /// Number of taps in each `cutoff == 1.0` polyphase row (`2 * HALF_CROSSINGS`).
 const POLY_UNIT_TAPS: usize = 2 * HALF_CROSSINGS;
+/// Per-instance pre-normalized polyphase cache rows for steady `cutoff < 1.0` ratios.
+const POLY_CACHE_PHASES: usize = 512;
 /// Stack-allocated weight fast-path capacity (covers `44.1 <-> 48 kHz` and `96 -> 48 kHz`).
 const STACK_TAPS: usize = 128;
 /// Last index of the Kaiser-sinc half-wing table (`h(HALF_CROSSINGS) = 0`).
@@ -355,6 +357,14 @@ pub struct Resampler {
     channels: usize,
     rings: Vec<[f32; RING_LEN]>,
     weights: Vec<f32>,
+    /// Pre-normalized polyphase filter rows for steady `cutoff < 1.0` ratios (`tap_count <= STACK_TAPS`).
+    poly_cache: Vec<f32>,
+    /// `f64::to_bits` of the `step` currently cached in `poly_cache`, or `u64::MAX` when unused.
+    poly_cache_step_bits: u64,
+    /// Number of taps per row in `poly_cache`, or `0` when unused.
+    poly_cache_taps: usize,
+    /// Filter half-width `ceil(wing)` matching `poly_cache` row alignment.
+    poly_cache_half_w: u64,
     /// Oldest logical input index retained in `rings`.
     oldest: u64,
     /// Next logical input index to be written into `rings`.
@@ -429,10 +439,14 @@ impl Resampler {
         let log_step = ln(step);
         let (_, wing, _) = cutoff_and_wing(step);
         let lead = (ceil(wing) as u64).max(1);
-        Self {
+        let mut r = Self {
             channels,
             rings: vec![[0.0f32; RING_LEN]; channels],
             weights: vec![0.0f32; MAX_TAPS],
+            poly_cache: vec![0.0f32; (POLY_CACHE_PHASES + 1) * STACK_TAPS],
+            poly_cache_step_bits: u64::MAX,
+            poly_cache_taps: 0,
+            poly_cache_half_w: 0,
             oldest: 0,
             written: BASE_POS + lead - 1,
             pos: BASE_POS as f64,
@@ -442,7 +456,58 @@ impl Resampler {
             target_log_step: log_step,
             glide_alpha,
             started: false,
+        };
+        r.refresh_poly_cache(step);
+        r
+    }
+
+    /// Rebuilds the pre-normalized per-instance polyphase table for steady `cutoff < 1.0` ratios
+    /// without allocating. Leaves `poly_cache_taps = 0` when `POLY_UNIT` or the general loop applies.
+    fn refresh_poly_cache(&mut self, step: f64) {
+        let bits = step.to_bits();
+        if self.poly_cache_step_bits == bits {
+            return;
         }
+        self.poly_cache_step_bits = bits;
+        let (cutoff, wing, capped) = cutoff_and_wing(step);
+        if cutoff >= 1.0 || capped {
+            self.poly_cache_taps = 0;
+            self.poly_cache_half_w = 0;
+            return;
+        }
+        let half_w = ceil(wing) as usize;
+        let taps = 2 * half_w + 1;
+        if taps > STACK_TAPS {
+            self.poly_cache_taps = 0;
+            self.poly_cache_half_w = 0;
+            return;
+        }
+        let phase_scale = cutoff * TABLE_PHASES as f64;
+        for p in 0..=POLY_CACHE_PHASES {
+            let frac = p as f64 / POLY_CACHE_PHASES as f64;
+            let row = &mut self.poly_cache[p * taps..(p + 1) * taps];
+            let mut sum = 0.0f32;
+            let mut u_scaled = (half_w as f64 + frac) * phase_scale;
+            for slot in &mut row[..=half_w] {
+                let w = eval_kaiser_sinc_scaled(u_scaled.max(0.0));
+                *slot = w;
+                sum += w;
+                u_scaled -= phase_scale;
+            }
+            let mut u_right = (1.0 - frac) * phase_scale;
+            for slot in &mut row[half_w + 1..taps] {
+                let w = eval_kaiser_sinc_scaled(u_right.max(0.0));
+                *slot = w;
+                sum += w;
+                u_right += phase_scale;
+            }
+            let inv = if sum.abs() > 1e-12 { 1.0 / sum } else { 0.0 };
+            for slot in row {
+                *slot *= inv;
+            }
+        }
+        self.poly_cache_taps = taps;
+        self.poly_cache_half_w = half_w as u64;
     }
 
     /// Dynamically updates the input and output sample rates (clamped to `4,000..=768,000` Hz).
@@ -482,6 +547,7 @@ impl Resampler {
             self.oldest = 0;
             self.pos = BASE_POS as f64;
             self.written = BASE_POS + lead - 1;
+            self.refresh_poly_cache(step);
         }
     }
 
@@ -523,6 +589,7 @@ impl Resampler {
         self.pos = BASE_POS as f64;
         self.written = BASE_POS + lead - 1;
         self.started = false;
+        self.refresh_poly_cache(self.current_step);
     }
 
     /// Computes what the next output sample's `(step, log_step)` will be without mutating state.
@@ -609,6 +676,9 @@ impl Resampler {
 
             // Produce output frames while lookahead is available and output space remains.
             let steady = self.log_step == self.target_log_step;
+            if steady && self.poly_cache_step_bits != self.current_step.to_bits() {
+                self.refresh_poly_cache(self.current_step);
+            }
             let (steady_cutoff, steady_wing, steady_capped) = cutoff_and_wing(self.current_step);
             let steady_phase_scale = steady_cutoff * TABLE_PHASES as f64;
             let mut stack_weights = [0.0f32; STACK_TAPS];
@@ -643,22 +713,63 @@ impl Resampler {
                     let base_k = pos_floor as u64;
                     let start_k = base_k.saturating_sub((HALF_CROSSINGS - 1) as u64);
                     if start_k >= self.oldest
-                        && start_k + POLY_UNIT_TAPS as u64 <= self.written
+                        && right_needed >= start_k
                         && base_k >= (HALF_CROSSINGS - 1) as u64
                     {
+                        let active_taps = ((right_needed - start_k) as usize).min(POLY_UNIT_TAPS);
                         let frac = self.pos - pos_floor;
                         let p_scaled = frac * POLY_UNIT_PHASES as f64;
                         let p_idx = (p_scaled as usize).min(POLY_UNIT_PHASES - 1);
                         let alpha = (p_scaled - p_idx as f64) as f32;
                         let r0 = &POLY_UNIT[p_idx];
                         let r1 = &POLY_UNIT[p_idx + 1];
-                        let w = &mut stack_weights[..POLY_UNIT_TAPS];
-                        for i in 0..POLY_UNIT_TAPS {
+                        let w = &mut stack_weights[..active_taps];
+                        for i in 0..active_taps {
                             w[i] = r0[i] + alpha * (r1[i] - r0[i]);
                         }
                         let ring_start = (start_k as usize) & RING_MASK;
-                        let first_span = POLY_UNIT_TAPS.min(RING_LEN - ring_start);
-                        let second_span = POLY_UNIT_TAPS - first_span;
+                        let first_span = active_taps.min(RING_LEN - ring_start);
+                        let second_span = active_taps - first_span;
+                        let (w1, w2) = w.split_at(first_span);
+                        for (ring, out_ch) in self.rings.iter().zip(outputs.iter_mut()) {
+                            let mut acc =
+                                dot_product(w1, &ring[ring_start..ring_start + first_span]);
+                            if second_span > 0 {
+                                acc += dot_product(w2, &ring[..second_span]);
+                            }
+                            out_ch[out_written] = if acc.is_finite() && acc.abs() >= SUBNORMAL_FLOOR
+                            {
+                                acc
+                            } else {
+                                0.0
+                            };
+                        }
+                        self.pos += step;
+                        out_written += 1;
+                        progressed = true;
+                        continue;
+                    }
+                } else if steady && self.poly_cache_taps > 0 {
+                    let pos_floor = floor(self.pos);
+                    let base_k = pos_floor as u64;
+                    let half_w = self.poly_cache_half_w;
+                    let taps = self.poly_cache_taps;
+                    let start_k = base_k.saturating_sub(half_w);
+                    if base_k >= half_w && start_k >= self.oldest && right_needed >= start_k {
+                        let active_taps = ((right_needed - start_k) as usize).min(taps);
+                        let frac = self.pos - pos_floor;
+                        let p_scaled = frac * POLY_CACHE_PHASES as f64;
+                        let p_idx = (p_scaled as usize).min(POLY_CACHE_PHASES - 1);
+                        let alpha = (p_scaled - p_idx as f64) as f32;
+                        let r0 = &self.poly_cache[p_idx * taps..(p_idx + 1) * taps];
+                        let r1 = &self.poly_cache[(p_idx + 1) * taps..(p_idx + 2) * taps];
+                        let w = &mut stack_weights[..active_taps];
+                        for i in 0..active_taps {
+                            w[i] = r0[i] + alpha * (r1[i] - r0[i]);
+                        }
+                        let ring_start = (start_k as usize) & RING_MASK;
+                        let first_span = active_taps.min(RING_LEN - ring_start);
+                        let second_span = active_taps - first_span;
                         let (w1, w2) = w.split_at(first_span);
                         for (ring, out_ch) in self.rings.iter().zip(outputs.iter_mut()) {
                             let mut acc =

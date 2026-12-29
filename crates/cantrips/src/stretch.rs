@@ -152,9 +152,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::join::{Join, smooth};
-use crate::math::{ceil, floor, fract, round, sqrt};
+use crate::math::{ceil, floor, round, sqrt};
 use crate::sampler::Source;
-use crate::sampler::kernel::{PHASES, ROWS, TAPS};
+use crate::sampler::kernel::{EDGE, H1, PHASES, TAPS};
 
 /// The slowest speed: twice as long.
 pub const MIN_SPEED: f64 = 0.5;
@@ -384,17 +384,40 @@ impl Attacks {
         let needed = self.sums_for(count);
         let sums = &mut self.sums[..needed];
         let sides = [sound.channel(0), sound.channel(1).or(sound.channel(0))];
-        let at = |place: i64| sides.map(|side| path.sample(side.unwrap_or_default(), place));
-        let (mut last, mut sum) = (at(first - 1), 0u64);
+        let mut sum = 0u64;
         sums[0] = 0;
-        for (n, out) in sums[1..].iter_mut().enumerate() {
-            let now = at(first + n as i64);
-            for (last, now) in last.iter_mut().zip(now) {
-                let change = (f64::from(now - *last) * 65_536.0).clamp(-1e6, 1e6) as i64;
-                sum += (change * change) as u64;
-                *last = now;
+        if path.repeat.is_none()
+            && let (Some(c0), Some(c1)) = (sides[0], sides[1])
+            && first >= 1
+            && let start = (first - 1) as usize
+            && let end = start + needed
+            && end <= c0.len()
+            && end <= c1.len()
+        {
+            let s0 = &c0[start..end];
+            let s1 = &c1[start..end];
+            let mut last = [clean(s0[0]), clean(s1[0])];
+            for ((out, &x0), &x1) in sums[1..].iter_mut().zip(&s0[1..]).zip(&s1[1..]) {
+                let n0 = clean(x0);
+                let n1 = clean(x1);
+                let d0 = (f64::from(n0 - last[0]) * 65_536.0).clamp(-1e6, 1e6) as i64;
+                let d1 = (f64::from(n1 - last[1]) * 65_536.0).clamp(-1e6, 1e6) as i64;
+                sum += (d0 * d0) as u64 + (d1 * d1) as u64;
+                last = [n0, n1];
+                *out = sum;
             }
-            *out = sum;
+        } else {
+            let at = |place: i64| sides.map(|side| path.sample(side.unwrap_or_default(), place));
+            let mut last = at(first - 1);
+            for (n, out) in sums[1..].iter_mut().enumerate() {
+                let now = at(first + n as i64);
+                for (last, now) in last.iter_mut().zip(now) {
+                    let change = (f64::from(now - *last) * 65_536.0).clamp(-1e6, 1e6) as i64;
+                    sum += (change * change) as u64;
+                    *last = now;
+                }
+                *out = sum;
+            }
         }
         // rises[n] belongs to the place `first + far + n`.
         let faint = FAINT * 2.0 * 65_536.0 * 65_536.0;
@@ -434,16 +457,15 @@ impl Attacks {
     }
 }
 
-/// `sinc` under its window at a distance of up to 16, between the entries of the sampler's table.
-fn kernel(distance: f64) -> f32 {
-    let whole = distance as usize;
-    if whole >= TAPS / 2 {
+/// `sinc` under its window at a pre-scaled half-wing coordinate `u_scaled = distance * PHASES >= 0`.
+#[inline(always)]
+fn kernel_scaled(u_scaled: f64) -> f32 {
+    let idx = u_scaled as usize;
+    if idx >= EDGE {
         return 0.0;
     }
-    let place = (distance - whole as f64) * PHASES as f64;
-    let (row, part) = (place as usize, fract(place) as f32);
-    let column = TAPS / 2 - 1 - whole;
-    ROWS[row][column] + part * (ROWS[row + 1][column] - ROWS[row][column])
+    let part = (u_scaled - idx as f64) as f32;
+    H1[idx] + part * (H1[idx + 1] - H1[idx])
 }
 
 /// Plays a sound at a speed from [`MIN_SPEED`] to [`MAX_SPEED`] and at a pitch from [`MIN_PITCH`] to [`MAX_PITCH`].
@@ -664,18 +686,48 @@ impl Stretch {
         }
         // Upwards the kernel is wider by as much. That is the filter.
         let wide = self.pitch.max(1.0);
+        let scaled_step = (PHASES as f64) / wide;
         let reach = (TAPS / 2) as f64 * wide;
         let part = self.part as f64 / ONE as f64;
         let from = self.at.saturating_sub((reach - part) as usize);
         let to = (self.at + 1 + (reach + part) as usize).min(self.made);
-        let mut sums = [0.0; 2];
-        for (n, (left, right)) in left[from..to].iter().zip(&right[from..to]).enumerate() {
-            let distance = (from + n) as f64 - self.at as f64 - part;
-            let gain = kernel(distance.abs() / wide);
-            sums[0] += gain * left;
-            sums[1] += gain * right;
+        let mid = (self.at + 1).clamp(from, to);
+        let len = to - from;
+        let left_len = mid - from;
+        let mut gains = [0.0f32; 2 * AROUND + 4];
+        let mut u_left = ((self.at as f64 + part) - from as f64) * scaled_step;
+        for g in &mut gains[..left_len] {
+            *g = kernel_scaled(u_left.max(0.0));
+            u_left -= scaled_step;
         }
-        sums.map(|sum| sum / wide as f32)
+        let mut u_right = (mid as f64 - (self.at as f64 + part)) * scaled_step;
+        for g in &mut gains[left_len..len] {
+            *g = kernel_scaled(u_right.max(0.0));
+            u_right += scaled_step;
+        }
+        let mut sl = [0.0f32; 4];
+        let mut sr = [0.0f32; 4];
+        let (gc, gr) = gains[..len].as_chunks::<4>();
+        let (lc, lr) = left[from..to].as_chunks::<4>();
+        let (rc, rr) = right[from..to].as_chunks::<4>();
+        for ((g, l), r) in gc.iter().zip(lc.iter()).zip(rc.iter()) {
+            sl[0] += g[0] * l[0];
+            sr[0] += g[0] * r[0];
+            sl[1] += g[1] * l[1];
+            sr[1] += g[1] * r[1];
+            sl[2] += g[2] * l[2];
+            sr[2] += g[2] * r[2];
+            sl[3] += g[3] * l[3];
+            sr[3] += g[3] * r[3];
+        }
+        let mut sum_l = (sl[0] + sl[1]) + (sl[2] + sl[3]);
+        let mut sum_r = (sr[0] + sr[1]) + (sr[2] + sr[3]);
+        for ((&g, &l), &r) in gr.iter().zip(lr.iter()).zip(rr.iter()) {
+            sum_l += g * l;
+            sum_r += g * r;
+        }
+        let w = wide as f32;
+        [sum_l / w, sum_r / w]
     }
 
     /// Stretches until `until` frames are on the tape, or the sound is over.
@@ -984,6 +1036,16 @@ impl Stretch {
 fn read<S: Source + ?Sized>(sound: &S, side: usize, path: Path, from: i64, to: &mut [f32]) {
     let channel = sound.channel(side).or_else(|| sound.channel(0));
     let samples = channel.unwrap_or_default();
+    if path.repeat.is_none()
+        && from >= 0
+        && let start = from as usize
+        && let Some(src) = samples.get(start..start + to.len())
+    {
+        for (dst, &s) in to.iter_mut().zip(src) {
+            *dst = clean(s);
+        }
+        return;
+    }
     for (n, x) in to.iter_mut().enumerate() {
         *x = path.sample(samples, from + n as i64);
     }
@@ -991,7 +1053,22 @@ fn read<S: Source + ?Sized>(sound: &S, side: usize, path: Path, from: i64, to: &
 
 /// Reads both sides as one.
 fn both<S: Source + ?Sized>(sound: &S, path: Path, from: i64, to: &mut [f32], side: &mut [f32]) {
-    let side = &mut side[..to.len()];
+    let len = to.len();
+    if path.repeat.is_none()
+        && from >= 0
+        && let start = from as usize
+        && let Some(c0) = sound.channel(0).and_then(|s| s.get(start..start + len))
+        && let Some(c1) = sound
+            .channel(1)
+            .or_else(|| sound.channel(0))
+            .and_then(|s| s.get(start..start + len))
+    {
+        for ((dst, &l), &r) in to.iter_mut().zip(c0).zip(c1) {
+            *dst = 0.5 * (clean(l) + clean(r));
+        }
+        return;
+    }
+    let side = &mut side[..len];
     read(sound, 0, path, from, to);
     read(sound, 1, path, from, side);
     for (x, right) in to.iter_mut().zip(side) {
