@@ -50,6 +50,12 @@ pub const MAX_RATIO: f64 = 100.0;
 const HALF_CROSSINGS: usize = 24;
 /// Sub-phases per zero-crossing in the precomputed Kaiser-sinc table.
 const TABLE_PHASES: usize = 512;
+/// Pre-normalized polyphase rows for `cutoff == 1.0` (`step <= 0.90`).
+const POLY_UNIT_PHASES: usize = 512;
+/// Number of taps in each `cutoff == 1.0` polyphase row (`2 * HALF_CROSSINGS`).
+const POLY_UNIT_TAPS: usize = 2 * HALF_CROSSINGS;
+/// Stack-allocated weight fast-path capacity (covers `44.1 <-> 48 kHz` and `96 -> 48 kHz`).
+const STACK_TAPS: usize = 128;
 /// Last index of the Kaiser-sinc half-wing table (`h(HALF_CROSSINGS) = 0`).
 const TABLE_EDGE: usize = HALF_CROSSINGS * TABLE_PHASES;
 /// Kaiser window shape parameter (`~87 dB` sidelobe rejection).
@@ -184,16 +190,104 @@ const fn build_kaiser_window() -> [f32; TABLE_PHASES + 2] {
     out
 }
 
+/// Evaluates `KAISER_SINC` at compile time for `u >= 0` (`0` for `u >= HALF_CROSSINGS`).
+const fn const_eval_kaiser_sinc(table: &[f32; TABLE_EDGE + 2], u: f64) -> f64 {
+    let scaled = u * TABLE_PHASES as f64;
+    let idx = scaled as usize;
+    if idx >= TABLE_EDGE {
+        return 0.0;
+    }
+    let frac = scaled - idx as f64;
+    let a = table[idx] as f64;
+    let b = table[idx + 1] as f64;
+    a + frac * (b - a)
+}
+
+/// Builds pre-normalized `POLY_UNIT_TAPS`-tap rows for `cutoff == 1.0` (`step <= 0.90`).
+/// Row `p` corresponds to `frac = p / POLY_UNIT_PHASES` with tap `i` at
+/// `t = (i - (HALF_CROSSINGS - 1)) - frac`.
+const fn build_poly_unit() -> [[f32; POLY_UNIT_TAPS]; POLY_UNIT_PHASES + 1] {
+    let table = build_kaiser_sinc();
+    let mut out = [[0.0f32; POLY_UNIT_TAPS]; POLY_UNIT_PHASES + 1];
+    let mut p = 0;
+    while p <= POLY_UNIT_PHASES {
+        let frac = p as f64 / POLY_UNIT_PHASES as f64;
+        let mut raw = [0.0f64; POLY_UNIT_TAPS];
+        let mut sum = 0.0f64;
+        let mut i = 0;
+        while i < POLY_UNIT_TAPS {
+            let t = (i as f64 - (HALF_CROSSINGS as f64 - 1.0)) - frac;
+            let u = if t < 0.0 { -t } else { t };
+            let w = const_eval_kaiser_sinc(&table, u);
+            raw[i] = w;
+            sum += w;
+            i += 1;
+        }
+        let inv = if sum > 1e-12 || sum < -1e-12 {
+            1.0 / sum
+        } else {
+            0.0
+        };
+        let mut i = 0;
+        while i < POLY_UNIT_TAPS {
+            out[p][i] = (raw[i] * inv) as f32;
+            i += 1;
+        }
+        p += 1;
+    }
+    out
+}
+
 #[allow(long_running_const_eval)]
 #[allow(clippy::large_const_arrays)]
 static KAISER_SINC: [f32; TABLE_EDGE + 2] = build_kaiser_sinc();
 
 static KAISER_WINDOW: [f32; TABLE_PHASES + 2] = build_kaiser_window();
 
+#[allow(long_running_const_eval)]
+#[allow(clippy::large_const_arrays)]
+static POLY_UNIT: [[f32; POLY_UNIT_TAPS]; POLY_UNIT_PHASES + 1] = build_poly_unit();
+
+/// Four-accumulator dot product so LLVM auto-vectorizes across NEON, SSE/AVX, and Wasm SIMD.
+#[inline(always)]
+fn dot_product(w: &[f32], x: &[f32]) -> f32 {
+    let mut s0 = 0.0f32;
+    let mut s1 = 0.0f32;
+    let mut s2 = 0.0f32;
+    let mut s3 = 0.0f32;
+    let (wc, wr) = w.as_chunks::<4>();
+    let (xc, xr) = x.as_chunks::<4>();
+    for (wa, xa) in wc.iter().zip(xc.iter()) {
+        s0 += wa[0] * xa[0];
+        s1 += wa[1] * xa[1];
+        s2 += wa[2] * xa[2];
+        s3 += wa[3] * xa[3];
+    }
+    let mut acc = (s0 + s1) + (s2 + s3);
+    for (&wi, &xi) in wr.iter().zip(xr.iter()) {
+        acc += wi * xi;
+    }
+    acc
+}
+
 /// Evaluates `KAISER_SINC` at `u >= 0` (`0` for `u >= HALF_CROSSINGS`) by linear interpolation.
+#[cfg(test)]
 #[inline(always)]
 fn eval_kaiser_sinc(u: f64) -> f32 {
     let scaled = u * TABLE_PHASES as f64;
+    let idx = scaled as usize;
+    if idx >= TABLE_EDGE {
+        return 0.0;
+    }
+    let frac = (scaled - idx as f64) as f32;
+    let a = KAISER_SINC[idx];
+    let b = KAISER_SINC[idx + 1];
+    a + frac * (b - a)
+}
+
+/// Evaluates `KAISER_SINC` at a pre-scaled index `scaled = u * TABLE_PHASES >= 0`.
+#[inline(always)]
+fn eval_kaiser_sinc_scaled(scaled: f64) -> f32 {
     let idx = scaled as usize;
     if idx >= TABLE_EDGE {
         return 0.0;
@@ -514,9 +608,26 @@ impl Resampler {
             }
 
             // Produce output frames while lookahead is available and output space remains.
+            let steady = self.log_step == self.target_log_step;
+            let (steady_cutoff, steady_wing, steady_capped) = cutoff_and_wing(self.current_step);
+            let steady_phase_scale = steady_cutoff * TABLE_PHASES as f64;
+            let mut stack_weights = [0.0f32; STACK_TAPS];
+
             while out_written < out_total {
-                let (step, next_log_step) = self.peek_next_step();
-                let (cutoff, wing, capped) = cutoff_and_wing(step);
+                let (step, next_log_step, cutoff, wing, capped, phase_scale) = if steady {
+                    (
+                        self.current_step,
+                        self.log_step,
+                        steady_cutoff,
+                        steady_wing,
+                        steady_capped,
+                        steady_phase_scale,
+                    )
+                } else {
+                    let (s, nl) = self.peek_next_step();
+                    let (c, w, cap) = cutoff_and_wing(s);
+                    (s, nl, c, w, cap, c * TABLE_PHASES as f64)
+                };
                 let right_needed = ceil(self.pos + wing) as u64;
                 if right_needed > self.written {
                     break;
@@ -526,20 +637,78 @@ impl Resampler {
                 self.current_step = step;
                 self.log_step = next_log_step;
 
+                // Fast pre-normalized polyphase path for cutoff == 1.0 (step <= 0.90).
+                if cutoff == 1.0 {
+                    let pos_floor = floor(self.pos);
+                    let base_k = pos_floor as u64;
+                    let start_k = base_k.saturating_sub((HALF_CROSSINGS - 1) as u64);
+                    if start_k >= self.oldest
+                        && start_k + POLY_UNIT_TAPS as u64 <= self.written
+                        && base_k >= (HALF_CROSSINGS - 1) as u64
+                    {
+                        let frac = self.pos - pos_floor;
+                        let p_scaled = frac * POLY_UNIT_PHASES as f64;
+                        let p_idx = (p_scaled as usize).min(POLY_UNIT_PHASES - 1);
+                        let alpha = (p_scaled - p_idx as f64) as f32;
+                        let r0 = &POLY_UNIT[p_idx];
+                        let r1 = &POLY_UNIT[p_idx + 1];
+                        let w = &mut stack_weights[..POLY_UNIT_TAPS];
+                        for i in 0..POLY_UNIT_TAPS {
+                            w[i] = r0[i] + alpha * (r1[i] - r0[i]);
+                        }
+                        let ring_start = (start_k as usize) & RING_MASK;
+                        let first_span = POLY_UNIT_TAPS.min(RING_LEN - ring_start);
+                        let second_span = POLY_UNIT_TAPS - first_span;
+                        let (w1, w2) = w.split_at(first_span);
+                        for (ring, out_ch) in self.rings.iter().zip(outputs.iter_mut()) {
+                            let mut acc =
+                                dot_product(w1, &ring[ring_start..ring_start + first_span]);
+                            if second_span > 0 {
+                                acc += dot_product(w2, &ring[..second_span]);
+                            }
+                            out_ch[out_written] = if acc.is_finite() && acc.abs() >= SUBNORMAL_FLOOR
+                            {
+                                acc
+                            } else {
+                                0.0
+                            };
+                        }
+                        self.pos += step;
+                        out_written += 1;
+                        progressed = true;
+                        continue;
+                    }
+                }
+
                 let first_k = (floor(self.pos - wing) as u64).max(self.oldest);
                 let last_k_excl = right_needed;
                 let tap_count = (last_k_excl - first_k) as usize;
 
-                // Compute normalized filter weights once across all channels.
-                let weights = &mut self.weights[..tap_count];
+                // Evaluate unnormalized filter weights once across all channels and defer scaling
+                // to the final scalar output per channel (eliminates an entire pass over weights).
+                let weights: &mut [f32] = if tap_count <= STACK_TAPS {
+                    &mut stack_weights[..tap_count]
+                } else {
+                    &mut self.weights[..tap_count]
+                };
                 let mut weight_sum = 0.0f32;
                 if !capped {
-                    for (i, w_slot) in weights.iter_mut().enumerate() {
-                        let t = (first_k + i as u64) as f64 - self.pos;
-                        let u = t.abs() * cutoff;
-                        let w = eval_kaiser_sinc(u);
+                    let pos_floor = floor(self.pos);
+                    let mid_k = (pos_floor as u64).clamp(first_k, last_k_excl.saturating_sub(1));
+                    let left_count = (mid_k - first_k + 1) as usize;
+                    let mut u_scaled = (self.pos - first_k as f64) * phase_scale;
+                    for w_slot in &mut weights[..left_count] {
+                        let w = eval_kaiser_sinc_scaled(u_scaled.max(0.0));
                         *w_slot = w;
                         weight_sum += w;
+                        u_scaled -= phase_scale;
+                    }
+                    let mut u_right = ((mid_k + 1) as f64 - self.pos) * phase_scale;
+                    for w_slot in &mut weights[left_count..] {
+                        let w = eval_kaiser_sinc_scaled(u_right.max(0.0));
+                        *w_slot = w;
+                        weight_sum += w;
+                        u_right += phase_scale;
                     }
                 } else {
                     let inv_wing = 1.0 / wing;
@@ -557,9 +726,6 @@ impl Resampler {
                 } else {
                     0.0
                 };
-                for w_slot in weights.iter_mut() {
-                    *w_slot *= norm;
-                }
 
                 // Convolve each channel using at most two contiguous ring segments (no inner-loop masking).
                 let ring_start = (first_k as usize) & RING_MASK;
@@ -568,15 +734,11 @@ impl Resampler {
                 let (w1, w2) = weights.split_at(first_span);
 
                 for (ring, out_ch) in self.rings.iter().zip(outputs.iter_mut()) {
-                    let mut acc = 0.0f32;
-                    for (&w, &x) in w1.iter().zip(&ring[ring_start..ring_start + first_span]) {
-                        acc += w * x;
-                    }
+                    let mut acc = dot_product(w1, &ring[ring_start..ring_start + first_span]);
                     if second_span > 0 {
-                        for (&w, &x) in w2.iter().zip(&ring[..second_span]) {
-                            acc += w * x;
-                        }
+                        acc += dot_product(w2, &ring[..second_span]);
                     }
+                    acc *= norm;
                     out_ch[out_written] = if acc.is_finite() && acc.abs() >= SUBNORMAL_FLOOR {
                         acc
                     } else {
@@ -603,5 +765,43 @@ impl Resampler {
         }
 
         (in_consumed, out_written)
+    }
+}
+
+#[cfg(test)]
+mod poly_tests {
+    use super::*;
+
+    #[test]
+    fn poly_unit_matches_kaiser_sinc_weights() {
+        for &frac in &[0.0f64, 0.0007, 0.1234, 0.5, 0.8765, 0.9991] {
+            let p_scaled = frac * POLY_UNIT_PHASES as f64;
+            let p_idx = (p_scaled as usize).min(POLY_UNIT_PHASES - 1);
+            let alpha = (p_scaled - p_idx as f64) as f32;
+            let r0 = &POLY_UNIT[p_idx];
+            let r1 = &POLY_UNIT[p_idx + 1];
+
+            let mut ref_w = [0.0f32; POLY_UNIT_TAPS];
+            let mut sum = 0.0f32;
+            for (i, slot) in ref_w.iter_mut().enumerate() {
+                let t = (i as f64 - (HALF_CROSSINGS as f64 - 1.0)) - frac;
+                let w = eval_kaiser_sinc(t.abs());
+                *slot = w;
+                sum += w;
+            }
+            let mut max_err = 0.0f32;
+            for i in 0..POLY_UNIT_TAPS {
+                let got = r0[i] + alpha * (r1[i] - r0[i]);
+                let want = ref_w[i] / sum;
+                let err = (got - want).abs();
+                if err > max_err {
+                    max_err = err;
+                }
+            }
+            assert!(
+                max_err < 2e-5,
+                "poly_unit drift at frac={frac}: max_err={max_err}"
+            );
+        }
     }
 }
