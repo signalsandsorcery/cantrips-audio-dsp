@@ -553,6 +553,31 @@ of one core at 48 kHz. From `cargo test --release -p cantrips --test sampler_spe
 **Compressor speed** on the same Intel machine: 7.9 ns per stereo frame on noise while compressing, from
 `cargo test --release -p cantrips --test compressor speed -- --ignored --nocapture`.
 
+**Resampler speed** (`cantrips::resample::Resampler`, 48-tap Kaiser-windowed sinc `β = 8.6`, >85 dB stopband, stereo `f32`, 128-frame blocks, Apple M4, macOS, `rustc 1.100.1`, `opt-level = 3`, `lto = "thin"`), compared against **`libsamplerate`** (`SRC_SINC_MEDIUM` / `SRC_SINC_FASTEST`):
+
+| Conversion | `cantrips` | `SRC_SINC_MEDIUM` | `SRC_SINC_FASTEST` | vs `MEDIUM` |
+|---|---:|---:|---:|---:|
+| `48 → 96 kHz` | **14.2 ns/out frame** (`1,468× RT`) | `61.7 ns` | `32.6 ns` | **4.35× faster** |
+| `44.1 → 48 kHz` | **30.4 ns/out frame** (`685× RT`) | `61.0 ns` | `33.5 ns` | **2.01× faster** |
+| `48 → 44.1 kHz` | **30.9 ns/out frame** (`675× RT`) | `68.9 ns` | `34.7 ns` | **2.23× faster** |
+| `96 → 48 kHz` | **51.6 ns/out frame** (`404× RT`) | `134.0 ns` | `50.4 ns` | **2.60× faster** |
+| Continuous glide | `94.6 ns/out frame` (`220× RT`) | `61.0–134.0 ns` | `32.6–50.4 ns` | Dynamic per-sample sinc |
+
+Steady ratios use pre-normalized polyphase tables (`POLY_UNIT` at `cutoff == 1.0`, per-instance cache when `cutoff < 1.0` and `taps ≤ 128`) with zero allocations during `process`.
+
+**Time-stretch speed** (`cantrips::stretch::Stretch`, 4 s 48 kHz stereo, 256-frame blocks, Apple M4):
+
+| Speed / pitch | `cantrips` | Real-time factor @ 48 kHz |
+|---|---:|---:|
+| `0.75×` / `1.0×` | **141.4 ns/out frame** | `147× RT` (`0.68%` core) |
+| `1.25×` / `1.0×` | **138.9 ns/out frame** | `150× RT` (`0.67%` core) |
+| `0.8×` / `1.5×` | `276.2 ns/out frame` | `75× RT` (`1.33%` core) |
+| `0.8×` / `2.0×` | `380.2 ns/out frame` | `55× RT` (`1.82%` core) |
+
+At `0.75×` / `1.0×`, `Stretch` runs **4.02× faster** than a naive clean-room C++17 `-O3` WSOLA baseline (`567.8 ns/frame`) while preserving transient attacks.
+
+**Equalizer and reverb speed** (Apple M4, stereo, 128-frame blocks): 6-band biquad EQ takes **22.4 ns/frame** (`1.21× faster` than a clean-room C++17 `-O3` baseline at `27.2 ns/frame`), and 8-line FDN reverb takes **13.5 ns/frame** (`0.065%` of one core at 48 kHz).
+
 ## Platforms
 
 | Platform | State |
