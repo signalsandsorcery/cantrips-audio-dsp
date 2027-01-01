@@ -89,6 +89,16 @@
 
   let context, node, clip, volume, source, file;
 
+  // The size is asked before the bytes: reading a file puts all of it into memory, and the sound made from it is larger still.
+  const MOST_BYTES = 64 * 2 ** 20;
+  function choose(chosen) {
+    if (!chosen) return false;
+    const fits = chosen.size <= MOST_BYTES;
+    if (fits) file = chosen;
+    $('result').textContent = fits ? '' : `Not opened: ${chosen.name}: it has ${chosen.size} bytes, and the most is ${MOST_BYTES}.`;
+    return fits;
+  }
+
   function show() {
     $('ceilingText').value = `${(+$('ceiling').value).toFixed(1)} dB`;
     $('volumeText').value = `${$('volume').value} dB`;
@@ -135,7 +145,7 @@
   for (const id of ['compress', 'threshold', 'ratio', 'limit', 'ceiling', 'volume']) $(id).oninput = show;
   $('play').onclick = () => (source ? stop() : $('source').value === 'file' && !file ? $('file').click() : play());
   $('source').onchange = () => ($('source').value === 'file' ? $('file').click() : source && play());
-  $('file').onchange = () => { file = $('file').files[0]; if (file) play(); };
+  $('file').onchange = () => { if (choose($('file').files[0])) play(); };
   show();
 
   // index.html?test renders without playing, and reports what it finds.
@@ -157,6 +167,9 @@
       const [off, on] = [await render(false, kind), await render(true, kind)];
       lines.push(`${kind}: peak ${off.peak.toFixed(4)} without, ${on.peak.toFixed(6)} with; 40 s took ${off.ms.toFixed(0)} ms without, ${on.ms.toFixed(0)} ms with`);
     }
+    const sized = (name, size) => Object.defineProperty(new File(['x'], name), 'size', { value: size });
+    const taken = [choose(sized('fits.wav', MOST_BYTES)), choose(sized('huge.wav', MOST_BYTES + 1))];
+    lines.push(`a file one byte too large is ${taken[0] && !taken[1] && file.name === 'fits.wav' ? 'refused by its size' : 'NOT REFUSED'}`);
     $('result').textContent = `${lines.join('\n')}\nDONE`;
   }
 </script>
