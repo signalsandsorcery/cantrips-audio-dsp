@@ -9,6 +9,35 @@
 - `analysis::KeyFinder`: the key of a recording.
 - `analysis::Loudness`: the integrated loudness, range and true peak of a
   recording, and the gain that brings it to a target loudness under a ceiling.
+- `resample::Resampler`: up to 16 channels from any sample rate to any other,
+  or by a ratio that changes while it runs. It does not allocate while it
+  runs.
+- **`no_std`.** `cantrips` and `cantrips-synth` need only `core` and `alloc`
+  without their default feature `std`.
+- `cantrips-synth`: `TuningTable` and `Instrument::set_tuning`, for tunings
+  other than twelve equal steps.
+- `cantrips-synth`: `Instrument::set_note_pitch` and
+  `Instrument::set_note_expression` bend one note, or change its level and its
+  filter, and leave the others alone.
+- `cantrips-synth`: `Instrument::reseed` sets everything back to one start, so
+  that the same notes give the same bits again.
+- `StereoDelay::with_sample_rate` and `set_sample_rate`.
+
+### Changed
+
+- Sample rates from 4 to 768 kHz are taken. It was 8 to 192 kHz.
+- `Reverb`: the damping and the glide of the pre-delay last as long at every
+  sample rate as at 48 kHz. At other rates it sounds a little different from
+  before.
+- The rack's echo does the same for its glides and its damping.
+- The sampler keeps out more of what does not belong to the sound when a
+  sample is played more than an octave up, or comes from a file at a higher
+  rate. Such notes do not have the same samples as before.
+
+### Fixed
+
+- `Lfo`, and the vibrato of `synth`: a slow one no longer stands still or moves
+  in steps at a high sample rate or after a long time.
 
 ## 0.8.0 (unreleased on crates.io)
 
