@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 (2026-12-25)
+## 0.8.0 (unreleased on crates.io)
 
 ### Added
 
@@ -63,7 +63,7 @@
   7.3 dB, and was 5.5. A recording that is slowed down does not have the
   same samples as before.
 
-## 0.7.0 (2026-12-25)
+## 0.7.0 (unreleased on crates.io)
 
 ### Added
 
