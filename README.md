@@ -341,6 +341,34 @@ To hear the five, each on a sound of the synth kit, without it and with it:
 
 They measure level and loudness; they do not find a voice in a finished mix.
 
+Three more are on the main branch and not yet in a published version:
+
+- **`Rhythm`:** the onsets, in frames and with their strength, and the tempo from 60 to 200 BPM. On clicks the onsets are
+  within 10 ms. It gives one tempo for the whole recording, and even beats faster than about 170 BPM read at half their speed.
+- **`KeyFinder`:** the key, such as `F# minor`, and how well the notes fit it.
+- **`Loudness`:** integrated loudness, loudness range and true peak, and the gain that brings a recording to a target such as
+  -14 LUFS under a ceiling such as -1 dBTP. If the ceiling stops it first, it says by how much, which is work for a limiter.
+
+```rust
+use cantrips::analysis::{KeyFinder, Loudness, OnsetConfig, Rhythm};
+
+let sound: Vec<f32> = (0..144_000).map(|n| 0.1 * (n as f32 * 0.0576).sin()).collect();
+let (mut rhythm, mut key) = (Rhythm::new(48_000, 1)?, KeyFinder::new(48_000, 1)?);
+let mut loudness = Loudness::new(48_000, 1)?;
+for block in sound.chunks(4096) {
+    rhythm.process(&[block])?;
+    key.process(&[block])?;
+    loudness.process(&[block])?;
+}
+let rhythm = rhythm.finish();
+println!("{} onsets, {:?} BPM", rhythm.onsets(&OnsetConfig::default()).len(), rhythm.tempo());
+if let Some(key) = key.finish() {
+    println!("{key}");
+}
+println!("turn it up by {} dB", loudness.finish().gain_to(-14.0, -1.0).db);
+# Ok::<(), cantrips::meter::MeterError>(())
+```
+
 ## Slow down, change the pitch (from 0.6.0)
 
 `cantrips::stretch` plays a recording from half to twice its speed, and up to an octave lower or higher, each without the

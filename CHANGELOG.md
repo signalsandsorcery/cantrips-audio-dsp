@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `analysis::Rhythm`: where the sounds of a recording begin, and its tempo from
+  60 to 200 BPM.
+- `analysis::KeyFinder`: the key of a recording.
+- `analysis::Loudness`: the integrated loudness, range and true peak of a
+  recording, and the gain that brings it to a target loudness under a ceiling.
+
 ## 0.8.0 (unreleased on crates.io)
 
 ### Added

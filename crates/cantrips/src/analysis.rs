@@ -1,18 +1,25 @@
-//! Reads a whole recording and says where it sounds and how strong it is.
+//! Reads a whole recording and says where it sounds, how strong it is, and what
+//! its rhythm, key and loudness are.
 //!
-//! These two are for work done ahead of playing, such as an export. Something
+//! These are for work done ahead of playing, such as an export. Something
 //! that plays later can then know what is coming:
 //!
 //! - [`Activity`]: the spans in which a recording sounds. Given the vocal stem
 //!   of a song, that is where someone sings.
 //! - [`Energy`]: how strong the music is over time, from 0 to 1, as a listener
 //!   hears it.
+//! - [`Rhythm`]: where its sounds begin, and its tempo.
+//! - [`KeyFinder`]: its key, such as A minor.
+//! - [`Loudness`]: its loudness and true peak, and the gain that brings it to a
+//!   target loudness.
 //!
-//! Both take blocks of any size, and the result does not depend on that size.
-//! They measure level and loudness. They do not recognise a voice in a mix.
+//! All take blocks of any size, and the result does not depend on that size.
+//! [`Activity`] and [`Energy`] measure level and loudness. They do not recognise
+//! a voice in a mix.
 //!
-//! Memory grows with the recording: 400 bytes a second for [`Activity`], and 4
-//! bytes a value for [`Energy`]. So they are not for the audio thread.
+//! Memory grows with the recording: 400 bytes a second for [`Activity`], 1600 for
+//! [`Rhythm`], and 4 bytes a value for [`Energy`]. [`KeyFinder`] and [`Rhythm`]
+//! take time in lumps. So they are not for the audio thread.
 //!
 //! ```
 //! use cantrips::analysis::{Activity, ActivityConfig};
@@ -27,6 +34,33 @@
 //! assert_eq!(activity.finish(&ActivityConfig::default()), [48_000..96_000]);
 //! # Ok::<(), cantrips::meter::MeterError>(())
 //! ```
+//!
+//! ```
+//! use cantrips::analysis::{OnsetConfig, Rhythm};
+//!
+//! // Eight seconds of a click at 120 BPM.
+//! let mut clicks = vec![0.0_f32; 8 * 48_000];
+//! for beat in clicks.chunks_mut(24_000) {
+//!     for (i, x) in beat[2400..].iter_mut().take(480).enumerate() {
+//!         *x = (i as f32 * 0.2).sin() * (1.0 - i as f32 / 480.0);
+//!     }
+//! }
+//! let mut rhythm = Rhythm::new(48_000, 1)?;
+//! rhythm.process(&[&clicks])?;
+//! let rhythm = rhythm.finish();
+//! assert_eq!(rhythm.onsets(&OnsetConfig::default()).len(), 16);
+//! assert!((rhythm.tempo().unwrap() - 120.0).abs() < 0.1);
+//! # Ok::<(), cantrips::meter::MeterError>(())
+//! ```
+
+mod key;
+mod loudness;
+mod rhythm;
+mod spectrum;
+
+pub use key::{Key, KeyFinder, Mode};
+pub use loudness::{Loudness, LoudnessGain, LoudnessReading};
+pub use rhythm::{Onset, OnsetConfig, Rhythm, RhythmReading};
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -256,5 +290,34 @@ impl Energy {
             };
         }
         self.readings
+    }
+}
+
+/// Takes the mean of the channels, a piece at a time.
+#[derive(Clone, Debug)]
+struct Mono {
+    piece: [f32; 256],
+}
+
+impl Mono {
+    fn new() -> Self {
+        Self { piece: [0.0; 256] }
+    }
+
+    /// Hands over the mean of a checked block, in order.
+    fn each(&mut self, block: &[&[f32]], mut to: impl FnMut(&[f32])) {
+        let frames = block.first().map_or(0, |channel| channel.len());
+        let part = 1.0 / block.len() as f32;
+        for start in (0..frames).step_by(self.piece.len()) {
+            let piece = &mut self.piece[..(frames - start).min(256)];
+            piece.fill(0.0);
+            for channel in block {
+                for (sum, &x) in piece.iter_mut().zip(&channel[start..]) {
+                    // Made smaller first, so that no sum is too large for f32.
+                    *sum += clean(x) * part;
+                }
+            }
+            to(piece);
+        }
     }
 }
