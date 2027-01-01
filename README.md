@@ -20,8 +20,8 @@ machine, also install a C linker (`sudo apt install build-essential` on Ubuntu).
 cargo add cantrips
 ```
 
-This page describes version 0.8.0 ([crates.io](https://crates.io/crates/cantrips)). A heading that says "from 0.6.0" and a sentence that says "from 0.7.0" are
-about something that 0.5.0 does not have. To follow the main branch instead, which can be ahead of the published version, add
+That adds the newest version on [crates.io](https://crates.io/crates/cantrips). This page describes the main branch, version 0.8.0, which can be
+ahead of it. "From 0.6.0", "from 0.7.0" and "from 0.8.0" mark what older versions do not have: when yours is older, add
 `--git https://github.com/signalsandsorcery/cantrips-audio-dsp`.
 
 Each example with a `main` is a whole `src/main.rs`. The others are the lines that matter; put them into a `main` of your own.
