@@ -19,4 +19,5 @@ computer.
 | `worklet.js` | Calls them on the browser's audio thread |
 | `index.html` | The page, its test sounds and its sliders |
 
-Adding `?test` to the address renders 40 seconds of each sound without playing it, and prints the peaks and the time taken.
+Adding `?test` to the address renders 40 seconds of each sound without playing it, and prints the peaks and the time taken. It also
+checks that a file of your own over 64 MiB is refused by its size, before any of it is read.
